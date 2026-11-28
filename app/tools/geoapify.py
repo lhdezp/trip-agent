@@ -98,10 +98,15 @@ async def geocode_input(location: LocationInput, settings: Settings, label: str)
     return await geocode_text(location.text, settings, label)
 
 
-def _sample_points(geometry: dict | None) -> list[Coordinates]:
+def _sample_points(geometry: object) -> list[Coordinates]:
     if not geometry:
         return []
-    coordinates = geometry.get("coordinates") or []
+    # Geoapify's JSON routing format returns a nested coordinate array, while the
+    # GeoJSON format returns an object. Accept both.
+    if isinstance(geometry, dict):
+        coordinates = geometry.get("coordinates") or []
+    else:
+        coordinates = geometry
     flat: list[Coordinates] = []
     for part in coordinates:
         if not part:

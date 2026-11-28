@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import re
 from dataclasses import dataclass, field
 
@@ -12,6 +13,8 @@ from app.graph import run_analysis
 from app.models import LocationInput
 
 router = Router()
+
+logger = logging.getLogger(__name__)
 
 HELP = (
     "Truck Load Analyzer\n\n"
@@ -74,6 +77,7 @@ async def _run_and_reply(message: Message, bot: Bot, session: ChatSession) -> No
             current_location=session.location or LocationInput(),
         )
     except Exception as exc:  # provider or graph failure
+        logger.exception("Telegram analysis failed for chat %s", message.chat.id)
         await message.answer(f"Analysis failed: {exc}")
         return
     finally:
