@@ -25,6 +25,9 @@ env/
 *.sqlite3
 *.log
 
+# Log directory (created by app/logging_setup.py)
+logs/
+
 # Tooling caches
 .pytest_cache/
 .mypy_cache/

@@ -1,9 +1,12 @@
+import logging
 import math
 from urllib.parse import quote
 
 from app.config import Settings
 from app.models import Coordinates, GeocodedLocation, LocationInput, RouteSegment
 from app.tools._http import ProviderError, request_json
+
+logger = logging.getLogger("trip_agent.geoapify")
 
 GEOCODE_URL = "https://api.geoapify.com/v1/geocode/search"
 ROUTING_URL = "https://api.geoapify.com/v1/routing"
@@ -56,10 +59,12 @@ async def geocode_text(text: str, settings: Settings, label: str) -> GeocodedLoc
             timeout=settings.http_timeout_seconds,
         )
     except ProviderError as exc:
+        logger.warning("Geoapify geocode '%s' failed: %s", text, exc)
         return GeocodedLocation(label=label, source="unavailable", error=str(exc))
 
     results = payload.get("results") or []
     if not results:
+        logger.warning("Geoapify geocode '%s' returned no results", text)
         return GeocodedLocation(
             label=label,
             source="unavailable",
@@ -170,6 +175,7 @@ async def road_route(
         )
 
     if not settings.geoapify_api_key:
+        logger.warning("Geoapify: API key not configured, falling back to Haversine")
         return (
             _haversine_segment(a, b, from_label, to_label, "GEOAPIFY_API_KEY is not configured"),
             [],
@@ -191,10 +197,12 @@ async def road_route(
             timeout=settings.http_timeout_seconds,
         )
     except ProviderError as exc:
+        logger.warning("Geoapify routing failed, using Haversine: %s", exc)
         return _haversine_segment(a, b, from_label, to_label, str(exc)), []
 
     results = payload.get("results") or []
     if not results:
+        logger.warning("Geoapify returned no route for %s -> %s", from_label, to_label)
         return _haversine_segment(a, b, from_label, to_label, "Geoapify returned no route"), []
 
     route = results[0]
@@ -209,7 +217,16 @@ async def road_route(
         method="road",
         provider="geoapify",
     )
-    return segment, _sample_points(route.get("geometry"))
+    samples = _sample_points(route.get("geometry"))
+    logger.info(
+        "Geoapify routing %s -> %s: %.1f mi, %s toll, %d sample point(s)",
+        from_label,
+        to_label,
+        segment.distance_miles or 0,
+        "with" if segment.toll else "no",
+        len(samples),
+    )
+    return segment, samples
 
 
 def _haversine_segment(

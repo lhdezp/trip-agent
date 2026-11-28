@@ -67,6 +67,7 @@ def _chunks(text: str, size: int = 4000) -> list[str]:
 
 
 async def _run_and_reply(message: Message, bot: Bot, session: ChatSession) -> None:
+    logger.info("telegram: starting analysis for chat %s", message.chat.id)
     await bot.send_chat_action(message.chat.id, "typing")
     try:
         state = await run_analysis(
@@ -85,15 +86,24 @@ async def _run_and_reply(message: Message, bot: Bot, session: ChatSession) -> No
         session.mime_types.clear()
 
     if state.get("error"):
+        logger.warning("telegram: analysis stopped: %s", state["error"])
         await message.answer(f"Analysis stopped: {state['error']}")
         return
 
     text = state.get("output") or "No output was produced."
     for chunk in _chunks(str(text)):
         await message.answer(chunk)
+    logger.info("telegram: reply sent to chat %s", message.chat.id)
 
 
 async def _maybe_run(message: Message, bot: Bot, session: ChatSession) -> None:
+    logger.info(
+        "telegram: chat=%s session: images=%d mpg=%s location=%s",
+        message.chat.id,
+        len(session.images),
+        session.mpg,
+        session.location,
+    )
     if not session.images:
         await message.answer("Send a screenshot of the load offer first.")
         return

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from app.config import get_settings
 from app.models import (
@@ -29,6 +30,9 @@ def _issues(state: AnalysisState, *new: DataIssue) -> list[DataIssue]:
     return [*state.get("issues", []), *new]
 
 
+logger = logging.getLogger("trip_agent.nodes")
+
+
 def _unique(values) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
@@ -56,6 +60,7 @@ async def extract_node(state: AnalysisState) -> dict:
     images = state.get("images") or []
 
     if not images:
+        logger.warning("extract: no screenshots provided")
         return {
             "error": "No screenshots were provided.",
             "issues": _issues(
@@ -70,13 +75,18 @@ async def extract_node(state: AnalysisState) -> dict:
         }
 
     if len(images) > settings.max_images_per_analysis:
+        detail = (
+            f"Too many screenshots: {len(images)} "
+            f"(max {settings.max_images_per_analysis})."
+        )
+        logger.warning("extract: %s", detail)
         return {
-            "error": (
-                f"Too many screenshots: {len(images)} "
-                f"(max {settings.max_images_per_analysis})."
-            ),
+            "error": detail,
         }
 
+    logger.info(
+        "extract: %d image(s) submitted to Gemini", len(images)
+    )
     try:
         load = await gemini.extract_load(
             images,
@@ -84,6 +94,7 @@ async def extract_node(state: AnalysisState) -> dict:
             settings,
         )
     except Exception as exc:  # provider errors must degrade gracefully
+        logger.exception("extract: Gemini extraction failed")
         return {
             "error": f"Gemini could not extract the load data: {exc}",
             "issues": _issues(
@@ -105,6 +116,7 @@ async def extract_node(state: AnalysisState) -> dict:
     ]
     if not pickups or not deliveries:
         missing = "pickup" if not pickups else "delivery"
+        logger.warning("extract: Gemini did not identify a %s stop", missing)
         return {
             "load": load,
             "error": f"Gemini could not identify a {missing} location in the screenshot.",
@@ -119,6 +131,12 @@ async def extract_node(state: AnalysisState) -> dict:
             ),
         }
 
+    logger.info(
+        "extract: %d pickup(s), %d delivery(ies), posted_rate=%s",
+        len(pickups),
+        len(deliveries),
+        load.posted_rate,
+    )
     new_issues: list[DataIssue] = []
     if load.missing_fields:
         new_issues.append(
@@ -139,6 +157,9 @@ async def geocode_node(state: AnalysisState) -> dict:
     current_input = LocationInput.model_validate(state.get("current_location") or {})
     current = await geoapify.geocode_input(current_input, settings, "Current truck location")
     if current.lat is None or current.lon is None:
+        logger.warning(
+            "geocode: current location unresolved (%s)", current.error
+        )
         return {
             "error": f"Current truck location could not be resolved: {current.error}",
             "issues": _issues(
@@ -173,6 +194,7 @@ async def geocode_node(state: AnalysisState) -> dict:
     ]
     if unresolved:
         details = "; ".join(f"{loc.label}: {loc.error}" for loc in unresolved)
+        logger.warning("geocode: %s", details)
         return {
             "geocoding": [current, origin, destination],
             "error": f"Origin or destination could not be resolved. {details}",
@@ -224,6 +246,11 @@ async def routes_node(state: AnalysisState) -> dict:
     new_issues: list[DataIssue] = []
     for segment in (deadhead, loaded):
         if segment.method == "haversine":
+            logger.warning(
+                "routes: %s uses Haversine fallback (%s)",
+                segment.from_label,
+                segment.error,
+            )
             new_issues.append(
                 DataIssue(
                     source="geoapify-routing",
@@ -254,6 +281,12 @@ async def routes_node(state: AnalysisState) -> dict:
         ),
         sample_points=sample_points,
         sample_source=sample_source,
+    )
+    logger.info(
+        "routes: deadhead=%smi loaded=%smi basis=%s",
+        deadhead.distance_miles,
+        loaded.distance_miles,
+        routes.sample_source,
     )
     return {"routes": routes, "issues": _issues(state, *new_issues)}
 
@@ -457,6 +490,7 @@ async def analyze_node(state: AnalysisState) -> dict:
     try:
         draft = await gemini.draft_analysis(payload, settings)
     except Exception as exc:  # provider errors must degrade gracefully
+        logger.exception("analyze: Gemini analysis failed, using fallback")
         draft = _fallback_draft(calculations, str(exc))
         new_issues.append(
             DataIssue(

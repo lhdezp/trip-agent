@@ -1,6 +1,10 @@
+import logging
+
 from app.config import Settings
 from app.models import MarketLane, MarketResult
 from app.tools._http import ProviderError, request_json
+
+logger = logging.getLogger("trip_agent.freight")
 
 LANE_LIST_KEYS = ("lanes", "data", "top_lanes", "topLanes", "results", "items")
 
@@ -81,6 +85,7 @@ async def market_snapshot(
     settings: Settings,
 ) -> MarketResult:
     if not settings.freight_datawatch_api_key:
+        logger.warning("Freight: API key not configured")
         return MarketResult(error="FREIGHT_DATAWATCH_API_KEY is not configured")
 
     base = settings.freight_datawatch_base_url.rstrip("/")
@@ -126,6 +131,9 @@ async def market_snapshot(
         result.matched_lane = matched
         result.reference_rate_per_mile = matched.rate_per_mile
         result.coverage = "lane"
+
+    if errors:
+        logger.warning("Freight: %d error(s): %s", len(errors), "; ".join(errors))
 
     if not result.headline and not result.takeaways and result.reference_rate_per_mile is None:
         result.available = False

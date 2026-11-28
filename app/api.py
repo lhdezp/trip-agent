@@ -1,5 +1,6 @@
 import base64
 import binascii
+import logging
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -8,6 +9,8 @@ from pydantic import BaseModel, Field, ValidationError
 from app.config import get_settings
 from app.graph import run_analysis
 from app.models import LocationInput
+
+logger = logging.getLogger("trip_agent.api")
 
 app = FastAPI(title="Truck Load Analyzer", version="0.1.0")
 
@@ -141,6 +144,7 @@ async def analyze(
     if parsed_mpg is None or parsed_mpg <= 0:
         raise HTTPException(status_code=422, detail="mpg must be greater than zero.")
 
+    logger.info("analyze: %d image(s), mpg=%s, location=%s", len(images), parsed_mpg, parsed_location)
     try:
         state = await run_analysis(
             interface="rest",
@@ -150,9 +154,11 @@ async def analyze(
             current_location=_as_location(parsed_location),
         )
     except Exception as exc:  # unexpected provider or graph failure
+        logger.exception("analyze: graph failed")
         raise HTTPException(status_code=502, detail=f"Analysis failed: {exc}") from exc
 
     if state.get("error"):
+        logger.warning("analyze: stopped: %s", state["error"])
         raise HTTPException(status_code=422, detail=state["error"])
 
     return JSONResponse(content=state["output"])

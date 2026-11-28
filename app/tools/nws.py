@@ -1,6 +1,10 @@
+import logging
+
 from app.config import Settings
 from app.models import Coordinates, WeatherAlert, WeatherResult
 from app.tools._http import ProviderError, request_json
+
+logger = logging.getLogger("trip_agent.nws")
 
 NWS_URL = "https://api.weather.gov/alerts/active"
 SEVERITY_RANK = {"Extreme": 0, "Severe": 1, "Moderate": 2, "Minor": 3, "Unknown": 4}
@@ -21,6 +25,7 @@ async def active_alerts(
     settings: Settings,
 ) -> WeatherResult:
     if not points:
+        logger.warning("NWS: no points available to check")
         return WeatherResult(coverage="unavailable", error="No points available to check")
 
     collected: dict[str, WeatherAlert] = {}
@@ -70,6 +75,11 @@ async def active_alerts(
         collected.values(),
         key=lambda alert: SEVERITY_RANK.get(alert.severity or "Unknown", 4),
     )[:MAX_ALERTS]
+
+    if errors:
+        logger.warning("NWS: %d point error(s), %d checked: %s", len(errors), checked, "; ".join(errors[:3]))
+    if alerts:
+        logger.info("NWS: %d active alert(s)", len(alerts))
 
     return WeatherResult(
         alerts=alerts,

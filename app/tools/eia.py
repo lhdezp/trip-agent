@@ -1,6 +1,10 @@
+import logging
+
 from app.config import Settings
 from app.models import FuelPrice, FuelResult
 from app.tools._http import ProviderError, request_json
+
+logger = logging.getLogger("trip_agent.eia")
 
 EIA_URL = "https://api.eia.gov/v2/petroleum/pri/gnd/data/"
 NATIONAL_SERIES = "EMD_EPD2D_PTE_NUS_DPG"
@@ -76,6 +80,7 @@ async def diesel_prices(
     settings: Settings,
 ) -> FuelResult:
     if not settings.eia_api_key:
+        logger.warning("EIA: API key not configured")
         return FuelResult(error="EIA_API_KEY is not configured")
 
     prices: list[FuelPrice] = []
@@ -120,6 +125,12 @@ async def diesel_prices(
     usable = [p for p in prices if p.price_per_gallon is not None]
     local = [p for p in usable if p.coverage in ("state", "padd")]
     chosen = local or usable
+
+    if errors:
+        logger.warning("EIA: %d error(s): %s", len(errors), "; ".join(errors))
+
+    if not usable:
+        logger.warning("EIA: no usable diesel price found")
 
     used_price = None
     used_coverage = "unavailable"

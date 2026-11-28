@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -7,6 +8,8 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from app.config import Settings
 from app.models import AnalysisDraft, LoadData
 from app.tools._http import ProviderError
+
+logger = logging.getLogger("trip_agent.gemini")
 
 EXTRACTION_PROMPT = """You extract structured load data from screenshots of US load boards.
 
@@ -46,6 +49,7 @@ Hard rules:
 
 def _model(settings: Settings) -> ChatGoogleGenerativeAI:
     if not settings.gemini_key:
+        logger.warning("Gemini: API key not configured")
         raise ProviderError("GEMINI_API_KEY is not configured")
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
@@ -58,10 +62,10 @@ def _model(settings: Settings) -> ChatGoogleGenerativeAI:
 
 async def _structured(model: ChatGoogleGenerativeAI, schema, messages):
     try:
+        logger.info("Gemini: invoking with_structured_output(method=json_schema)")
         return await model.with_structured_output(schema, method="json_schema").ainvoke(messages)
     except Exception:
-        # Older or limited Gemini models may reject JSON schema mode; function calling is the
-        # broadly supported fallback for the same schema.
+        logger.warning("Gemini: json_schema failed, falling back to function_calling")
         return await model.with_structured_output(schema, method="function_calling").ainvoke(messages)
 
 

@@ -1,3 +1,5 @@
+import logging
+
 from langgraph.graph import END, START, StateGraph
 
 from app.models import AnalysisState, LocationInput
@@ -11,6 +13,8 @@ from app.nodes import (
     routes_node,
     weather_node,
 )
+
+logger = logging.getLogger("trip_agent.graph")
 
 
 def _guard(state: AnalysisState) -> str:
@@ -64,4 +68,19 @@ async def run_analysis(
         "issues": [],
         "error": None,
     }
-    return await GRAPH.ainvoke(initial)
+    logger.info(
+        "run_analysis: interface=%s images=%d mpg=%g location=%s",
+        interface,
+        len(images),
+        mpg,
+        current_location.text or f"({current_location.lat},{current_location.lon})",
+    )
+    result = await GRAPH.ainvoke(initial)
+    response = result.get("response")
+    recommendation = response.recommendation if response is not None else None
+    logger.info(
+        "run_analysis: finished error=%s recommendation=%s",
+        result.get("error"),
+        recommendation,
+    )
+    return result

@@ -1,5 +1,9 @@
+import logging
+
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+logger = logging.getLogger("trip_agent.http")
 
 
 class ProviderError(RuntimeError):
@@ -22,6 +26,7 @@ async def request_json(
     timeout: float = 30.0,
 ) -> dict:
     async with httpx.AsyncClient(timeout=timeout) as client:
+        logger.debug("%s %s", method, url)
         response = await client.request(
             method,
             url,
@@ -31,6 +36,7 @@ async def request_json(
         )
     if response.status_code >= 400:
         body = response.text[:300].replace("\n", " ")
+        logger.warning("%s %s -> HTTP %d: %s", method, url, response.status_code, body)
         raise ProviderError(f"HTTP {response.status_code} from {url}: {body}")
     try:
         return response.json()
