@@ -98,25 +98,51 @@ async def geocode_input(location: LocationInput, settings: Settings, label: str)
     return await geocode_text(location.text, settings, label)
 
 
+def _as_point(item: object) -> Coordinates | None:
+    """Normalize a single coordinate into lat/lon.
+
+    Handles the shapes Geoapify may return: a ``{"lon":..,"lat":..}`` dict, a
+    ``[lon, lat]`` list, or a ``(lon, lat)`` tuple.
+    """
+    if isinstance(item, dict):
+        lon = item.get("lon")
+        lat = item.get("lat")
+        if isinstance(lon, (int, float)) and isinstance(lat, (int, float)):
+            return Coordinates(lat=lat, lon=lon)
+        return None
+    if isinstance(item, (list, tuple)) and len(item) >= 2:
+        lon, lat = item[0], item[1]
+        if isinstance(lon, (int, float)) and isinstance(lat, (int, float)):
+            return Coordinates(lat=lat, lon=lon)
+    return None
+
+
+def _iter_points(geometry: object):
+    """Yield individual coordinate points from any supported geometry shape."""
+    if isinstance(geometry, dict):
+        sequence = geometry.get("coordinates") or []
+    else:
+        sequence = geometry
+    for part in sequence:
+        if not part:
+            continue
+        if isinstance(part, (dict, list, tuple)):
+            # part is itself a collection of points -> expand it.
+            yield from part
+        else:
+            yield part
+
+
 def _sample_points(geometry: object) -> list[Coordinates]:
     if not geometry:
         return []
-    # Geoapify's JSON routing format returns a nested coordinate array, while the
-    # GeoJSON format returns an object. Accept both.
-    if isinstance(geometry, dict):
-        coordinates = geometry.get("coordinates") or []
-    else:
-        coordinates = geometry
+    # Geoapify's JSON routing format returns a nested array of points; the
+    # GeoJSON format returns a dict. Accept both.
     flat: list[Coordinates] = []
-    for part in coordinates:
-        if not part:
-            continue
-        if isinstance(part[0], (int, float)):
-            flat.append(Coordinates(lat=part[1], lon=part[0]))
-            continue
-        for point in part:
-            if len(point) >= 2:
-                flat.append(Coordinates(lat=point[1], lon=point[0]))
+    for part in _iter_points(geometry):
+        coords = _as_point(part)
+        if coords is not None:
+            flat.append(coords)
     if len(flat) < 3:
         return flat
     indexes = [0, len(flat) // 2, len(flat) - 1]
