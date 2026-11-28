@@ -1,0 +1,198 @@
+import math
+from urllib.parse import quote
+
+from app.config import Settings
+from app.models import Coordinates, GeocodedLocation, LocationInput, RouteSegment
+from app.tools._http import ProviderError, request_json
+
+GEOCODE_URL = "https://api.geoapify.com/v1/geocode/search"
+ROUTING_URL = "https://api.geoapify.com/v1/routing"
+EARTH_RADIUS_MILES = 3958.7613
+
+
+def haversine_miles(a: Coordinates, b: Coordinates) -> float:
+    lat1, lon1, lat2, lon2 = map(math.radians, (a.lat, a.lon, b.lat, b.lon))
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 2 * EARTH_RADIUS_MILES * math.asin(math.sqrt(h))
+
+
+def maps_link(a: Coordinates, b: Coordinates) -> str:
+    origin = quote(f"{a.lat},{a.lon}")
+    destination = quote(f"{b.lat},{b.lon}")
+    return (
+        "https://www.google.com/maps/dir/?api=1"
+        f"&origin={origin}&destination={destination}&travelmode=driving"
+    )
+
+
+def _as_coordinates(location: GeocodedLocation) -> Coordinates | None:
+    if location.lat is None or location.lon is None:
+        return None
+    return Coordinates(lat=location.lat, lon=location.lon)
+
+
+async def geocode_text(text: str, settings: Settings, label: str) -> GeocodedLocation:
+    if not settings.geoapify_api_key:
+        return GeocodedLocation(
+            label=label,
+            source="unavailable",
+            error="GEOAPIFY_API_KEY is not configured",
+        )
+
+    params = {
+        "text": text,
+        "filter": "countrycode:us",
+        "limit": 1,
+        "format": "json",
+        "apiKey": settings.geoapify_api_key,
+    }
+    try:
+        payload = await request_json(
+            "GET",
+            GEOCODE_URL,
+            params=params,
+            timeout=settings.http_timeout_seconds,
+        )
+    except ProviderError as exc:
+        return GeocodedLocation(label=label, source="unavailable", error=str(exc))
+
+    results = payload.get("results") or []
+    if not results:
+        return GeocodedLocation(
+            label=label,
+            source="unavailable",
+            error=f"Geoapify could not resolve '{text}'",
+        )
+
+    item = results[0]
+    rank = item.get("rank") or {}
+    confidence = rank.get("confidence")
+    return GeocodedLocation(
+        label=label,
+        lat=item.get("lat"),
+        lon=item.get("lon"),
+        city=item.get("city"),
+        state=item.get("state_code") or item.get("state"),
+        postcode=item.get("postcode"),
+        confidence=float(confidence) if isinstance(confidence, (int, float)) else None,
+        source="geoapify",
+    )
+
+
+async def geocode_input(location: LocationInput, settings: Settings, label: str) -> GeocodedLocation:
+    if location.lat is not None and location.lon is not None:
+        return GeocodedLocation(
+            label=label,
+            lat=location.lat,
+            lon=location.lon,
+            source="provided",
+        )
+    if not location.text:
+        return GeocodedLocation(
+            label=label,
+            source="unavailable",
+            error="No coordinates or location text were provided",
+        )
+    return await geocode_text(location.text, settings, label)
+
+
+def _sample_points(geometry: dict | None) -> list[Coordinates]:
+    if not geometry:
+        return []
+    coordinates = geometry.get("coordinates") or []
+    flat: list[Coordinates] = []
+    for part in coordinates:
+        if not part:
+            continue
+        if isinstance(part[0], (int, float)):
+            flat.append(Coordinates(lat=part[1], lon=part[0]))
+            continue
+        for point in part:
+            if len(point) >= 2:
+                flat.append(Coordinates(lat=point[1], lon=point[0]))
+    if len(flat) < 3:
+        return flat
+    indexes = [0, len(flat) // 2, len(flat) - 1]
+    return [flat[i] for i in indexes]
+
+
+async def road_route(
+    origin: GeocodedLocation,
+    destination: GeocodedLocation,
+    settings: Settings,
+    from_label: str,
+    to_label: str,
+) -> tuple[RouteSegment, list[Coordinates]]:
+    a = _as_coordinates(origin)
+    b = _as_coordinates(destination)
+    if a is None or b is None:
+        return (
+            RouteSegment(
+                from_label=from_label,
+                to_label=to_label,
+                method="unavailable",
+                error="Missing coordinates for one of the route endpoints",
+            ),
+            [],
+        )
+
+    if not settings.geoapify_api_key:
+        return (
+            _haversine_segment(a, b, from_label, to_label, "GEOAPIFY_API_KEY is not configured"),
+            [],
+        )
+
+    params = {
+        "waypoints": f"{a.lat},{a.lon}|{b.lat},{b.lon}",
+        "mode": "heavy_truck",
+        "units": "imperial",
+        "format": "json",
+        "traffic": "approximated",
+        "apiKey": settings.geoapify_api_key,
+    }
+    try:
+        payload = await request_json(
+            "GET",
+            ROUTING_URL,
+            params=params,
+            timeout=settings.http_timeout_seconds,
+        )
+    except ProviderError as exc:
+        return _haversine_segment(a, b, from_label, to_label, str(exc)), []
+
+    results = payload.get("results") or []
+    if not results:
+        return _haversine_segment(a, b, from_label, to_label, "Geoapify returned no route"), []
+
+    route = results[0]
+    distance = route.get("distance")
+    duration = route.get("time")
+    segment = RouteSegment(
+        from_label=from_label,
+        to_label=to_label,
+        distance_miles=float(distance) if isinstance(distance, (int, float)) else None,
+        duration_seconds=float(duration) if isinstance(duration, (int, float)) else None,
+        toll=route.get("toll") if isinstance(route.get("toll"), bool) else None,
+        method="road",
+        provider="geoapify",
+    )
+    return segment, _sample_points(route.get("geometry"))
+
+
+def _haversine_segment(
+    a: Coordinates,
+    b: Coordinates,
+    from_label: str,
+    to_label: str,
+    reason: str,
+) -> RouteSegment:
+    return RouteSegment(
+        from_label=from_label,
+        to_label=to_label,
+        distance_miles=round(haversine_miles(a, b), 1),
+        method="haversine",
+        provider=None,
+        error=reason,
+    )

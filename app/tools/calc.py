@@ -1,0 +1,247 @@
+from datetime import datetime, timedelta, timezone
+
+from app.config import Settings
+from app.models import (
+    Calculations,
+    FuelResult,
+    LoadData,
+    PriceLevel,
+    RouteSegment,
+    RoutesResult,
+)
+
+
+def weight_class(weight_lbs: float | None) -> str:
+    if weight_lbs is None:
+        return "unknown"
+    if weight_lbs <= 20000:
+        return "light"
+    if weight_lbs >= 42000:
+        return "heavy"
+    return "normal"
+
+
+def _segment_hours(segment: RouteSegment, settings: Settings) -> tuple[float | None, str]:
+    if segment.duration_seconds:
+        return segment.duration_seconds / 3600, "road"
+    if segment.distance_miles:
+        return segment.distance_miles / settings.average_speed_mph, "estimated"
+    return None, "unavailable"
+
+
+def _distance_basis(deadhead: RouteSegment, loaded: RouteSegment) -> str:
+    methods = {deadhead.method, loaded.method}
+    if methods == {"road"}:
+        return "road"
+    if methods == {"haversine"}:
+        return "approximate"
+    if "unavailable" in methods:
+        return "unavailable"
+    return "mixed"
+
+
+def _price_levels(
+    cost_floor: float | None,
+    total_miles: float | None,
+    loaded_miles: float | None,
+    market_rate: float | None,
+    settings: Settings,
+) -> tuple[list[PriceLevel], float | None]:
+    if cost_floor is None or not total_miles:
+        return [], None
+
+    break_even = cost_floor / total_miles
+    if market_rate:
+        green_rpm = max(
+            break_even * settings.green_multiplier,
+            market_rate * settings.market_green_multiplier,
+        )
+        yellow_rpm = market_rate * settings.market_yellow_multiplier
+        red_rpm = break_even * settings.market_red_multiplier
+    else:
+        green_rpm = break_even * settings.green_multiplier
+        yellow_rpm = break_even * settings.yellow_multiplier
+        red_rpm = break_even * settings.red_multiplier
+
+    # Keep the three levels ordered and never below the calculated cost floor.
+    red_rpm = max(red_rpm, break_even)
+    yellow_rpm = max(yellow_rpm, red_rpm)
+    green_rpm = max(green_rpm, yellow_rpm)
+
+    levels: list[PriceLevel] = []
+    for label, rpm in (("green", green_rpm), ("yellow", yellow_rpm), ("red", red_rpm)):
+        total = round(rpm * total_miles, 2)
+        loaded_rpm = round(total / loaded_miles, 2) if loaded_miles else None
+        levels.append(
+            PriceLevel(
+                label=label,  # type: ignore[arg-type]
+                total_price=total,
+                rate_per_total_mile=round(rpm, 2),
+                rate_per_loaded_mile=loaded_rpm,
+            )
+        )
+    return levels, levels[1].total_price
+
+
+def _parse_window_end(value: str | None) -> tuple[datetime | None, list[str]]:
+    if not value:
+        return None, []
+    notes: list[str] = []
+    text = value.strip()
+    normalized = text.replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None, notes
+    if len(text) == 10:
+        parsed = parsed.replace(hour=23, minute=59)
+        notes.append("Pickup window end has no time; end of day was assumed.")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+        notes.append("Pickup window end has no timezone; it was interpreted as UTC.")
+    return parsed, notes
+
+
+def build_calculations(
+    load: LoadData,
+    routes: RoutesResult,
+    fuel: FuelResult,
+    mpg: float,
+    settings: Settings,
+    market_rate_per_mile: float | None = None,
+    now: datetime | None = None,
+) -> Calculations:
+    now = now or datetime.now(timezone.utc)
+    unavailable: list[str] = []
+    assumptions: list[str] = []
+
+    deadhead_miles = routes.deadhead.distance_miles
+    loaded_miles = routes.loaded.distance_miles
+    total_miles = None
+    if deadhead_miles is not None and loaded_miles is not None:
+        total_miles = round(deadhead_miles + loaded_miles, 1)
+    else:
+        unavailable.append("Total miles cannot be computed without both deadhead and loaded distances.")
+
+    loaded_hours, loaded_basis = _segment_hours(routes.loaded, settings)
+    deadhead_hours, deadhead_basis = _segment_hours(routes.deadhead, settings)
+    if loaded_basis == "estimated" or deadhead_basis == "estimated":
+        assumptions.append(
+            f"Average speed of {settings.average_speed_mph:g} mph was used where road duration was unavailable."
+        )
+
+    fuel_gallons = None
+    fuel_cost = None
+    if total_miles and mpg > 0:
+        fuel_gallons = round(total_miles / mpg, 2)
+    if fuel_gallons is not None and fuel.used_price_per_gallon is not None:
+        fuel_cost = round(fuel_gallons * fuel.used_price_per_gallon, 2)
+    elif fuel.used_price_per_gallon is None:
+        unavailable.append("Fuel cost cannot be computed without a diesel price.")
+    elif total_miles is None:
+        unavailable.append("Fuel cost cannot be computed without total miles.")
+
+    toll_present = None
+    toll_flags = [routes.loaded.toll, routes.deadhead.toll]
+    if any(flag is True for flag in toll_flags):
+        toll_present = True
+    elif all(flag is False for flag in toll_flags):
+        toll_present = False
+    if toll_present:
+        assumptions.append(
+            "Toll cost is not provided by the maps provider; only toll presence is reported."
+        )
+
+    cost_floor = fuel_cost
+    if cost_floor is not None and toll_present:
+        assumptions.append("Toll cost is excluded from the cost floor.")
+
+    break_even_rpm = None
+    if cost_floor is not None and total_miles:
+        break_even_rpm = round(cost_floor / total_miles, 2)
+
+    posted_rate = load.posted_rate
+    posted_rpm_total = None
+    posted_rpm_loaded = None
+    if posted_rate is not None and total_miles:
+        posted_rpm_total = round(posted_rate / total_miles, 2)
+    if posted_rate is not None and loaded_miles:
+        posted_rpm_loaded = round(posted_rate / loaded_miles, 2)
+
+    margin = None
+    if posted_rate is not None and cost_floor is not None:
+        margin = round(posted_rate - cost_floor, 2)
+
+    levels, recommended_ask = _price_levels(
+        cost_floor,
+        total_miles,
+        loaded_miles,
+        market_rate_per_mile,
+        settings,
+    )
+
+    appointment_status = "unknown"
+    appointment_notes: list[str] = []
+    pickup = next((stop for stop in load.stops if stop.type == "pickup"), None)
+    window_end, window_notes = _parse_window_end(pickup.window_end if pickup else None)
+    appointment_notes.extend(window_notes)
+    if window_end is None:
+        appointment_notes.append("Pickup window end is not available.")
+    elif deadhead_hours is None:
+        appointment_notes.append("Deadhead travel time is not available to verify the pickup window.")
+    else:
+        if window_end < now:
+            appointment_status = "expired"
+            appointment_notes.append("Pickup window already expired.")
+        else:
+            eta = now + timedelta(hours=deadhead_hours)
+            if eta > window_end:
+                appointment_status = "at_risk"
+                appointment_notes.append("Estimated arrival is after the pickup window end.")
+            else:
+                appointment_status = "ok"
+                appointment_notes.append("Estimated arrival is within the pickup window.")
+
+    if deadhead_hours is not None and loaded_hours is not None:
+        drive_hours = deadhead_hours + loaded_hours
+        if drive_hours > settings.max_drive_hours_per_day:
+            assumptions.append(
+                f"Driving time ({drive_hours:.1f} h) exceeds {settings.max_drive_hours_per_day:g} h; "
+                "a break or a team driver may be required."
+            )
+
+    if deadhead_miles is None:
+        unavailable.append("Deadhead miles are not available.")
+    if loaded_miles is None:
+        unavailable.append("Loaded miles are not available.")
+    if posted_rate is None:
+        unavailable.append("Posted rate was not found in the screenshot.")
+
+    transit_hours = round(loaded_hours, 2) if loaded_hours is not None else None
+
+    return Calculations(
+        mpg=mpg,
+        deadhead_miles=deadhead_miles,
+        loaded_miles=loaded_miles,
+        total_miles=total_miles,
+        transit_hours=transit_hours,
+        transit_hours_basis=loaded_basis,  # type: ignore[arg-type]
+        fuel_gallons=fuel_gallons,
+        fuel_cost=fuel_cost,
+        toll_cost=None,
+        toll_present=toll_present,
+        cost_floor=cost_floor,
+        break_even_rpm_total=break_even_rpm,
+        posted_rate=posted_rate,
+        posted_rpm_total=posted_rpm_total,
+        posted_rpm_loaded=posted_rpm_loaded,
+        margin_vs_cost=margin,
+        weight_class=weight_class(load.weight_lbs),  # type: ignore[arg-type]
+        price_levels=levels,
+        recommended_ask=recommended_ask,
+        appointment_status=appointment_status,  # type: ignore[arg-type]
+        appointment_note=" ".join(appointment_notes) or None,
+        distance_basis=_distance_basis(routes.deadhead, routes.loaded),  # type: ignore[arg-type]
+        unavailable=unavailable,
+        assumptions=assumptions,
+    )

@@ -1,0 +1,79 @@
+from app.config import Settings
+from app.models import Coordinates, WeatherAlert, WeatherResult
+from app.tools._http import ProviderError, request_json
+
+NWS_URL = "https://api.weather.gov/alerts/active"
+SEVERITY_RANK = {"Extreme": 0, "Severe": 1, "Moderate": 2, "Minor": 3, "Unknown": 4}
+MAX_ALERTS = 8
+
+
+def _headers(settings: Settings) -> dict:
+    return {
+        "User-Agent": settings.nws_user_agent,
+        "Accept": "application/geo+json",
+    }
+
+
+async def active_alerts(
+    points: list[Coordinates],
+    labels: list[str],
+    coverage: str,
+    settings: Settings,
+) -> WeatherResult:
+    if not points:
+        return WeatherResult(coverage="unavailable", error="No points available to check")
+
+    collected: dict[str, WeatherAlert] = {}
+    errors: list[str] = []
+    checked = 0
+
+    for index, point in enumerate(points):
+        label = labels[index] if index < len(labels) else f"point {index + 1}"
+        try:
+            payload = await request_json(
+                "GET",
+                NWS_URL,
+                params={"point": f"{point.lat},{point.lon}"},
+                headers=_headers(settings),
+                timeout=settings.http_timeout_seconds,
+            )
+            checked += 1
+        except ProviderError as exc:
+            errors.append(f"{label}: {exc}")
+            continue
+
+        features = payload.get("features") or []
+        for feature in features:
+            properties = (feature or {}).get("properties") or {}
+            alert_id = str(properties.get("id") or properties.get("event") or "")
+            if not alert_id:
+                continue
+            description = properties.get("description")
+            if description and len(description) > 500:
+                description = description[:500].rstrip() + "..."
+            existing = collected.get(alert_id)
+            if existing:
+                if label not in existing.matched_points:
+                    existing.matched_points.append(label)
+                continue
+            collected[alert_id] = WeatherAlert(
+                event=str(properties.get("event") or "Weather alert"),
+                severity=properties.get("severity"),
+                area=properties.get("areaDesc"),
+                effective=properties.get("effective"),
+                expires=properties.get("expires") or properties.get("ends"),
+                description=description,
+                matched_points=[label],
+            )
+
+    alerts = sorted(
+        collected.values(),
+        key=lambda alert: SEVERITY_RANK.get(alert.severity or "Unknown", 4),
+    )[:MAX_ALERTS]
+
+    return WeatherResult(
+        alerts=alerts,
+        points_checked=checked,
+        coverage=coverage,  # type: ignore[arg-type]
+        error="; ".join(errors) if errors and checked == 0 else None,
+    )

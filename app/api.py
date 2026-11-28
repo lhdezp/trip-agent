@@ -1,0 +1,158 @@
+import base64
+import binascii
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, ValidationError
+
+from app.config import get_settings
+from app.graph import run_analysis
+from app.models import LocationInput
+
+app = FastAPI(title="Truck Load Analyzer", version="0.1.0")
+
+
+class AnalyzeRequest(BaseModel):
+    images_base64: list[str] = Field(default_factory=list)
+    image_base64: str | None = None
+    mpg: float
+    location: LocationInput | str
+
+
+def _authorize(request: Request) -> None:
+    secret = get_settings().api_secret
+    if not secret:
+        return
+    header = request.headers.get("authorization", "")
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if not token:
+        token = request.headers.get("x-api-key", "")
+    if token != secret:
+        raise HTTPException(status_code=401, detail="Invalid or missing API credentials.")
+
+
+def _detect_mime(data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _decode_base64(value: str) -> bytes:
+    raw = value.split(",", 1)[1] if value.startswith("data:") and "," in value else value
+    try:
+        return base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid base64 image: {exc}") from exc
+
+
+def _as_location(value: LocationInput | str | None) -> LocationInput:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        raise HTTPException(status_code=422, detail="location is required.")
+    if isinstance(value, str):
+        return LocationInput(text=value)
+    return value
+
+
+@app.get("/")
+async def root() -> dict:
+    return {
+        "name": "Truck Load Analyzer",
+        "endpoints": {
+            "POST /analyze": "JSON body with images_base64, mpg and location",
+            "POST /analyze (image/*)": "Raw image body with ?mpg= and ?location= query params",
+            "GET /health": "Provider configuration status",
+        },
+    }
+
+
+@app.get("/health")
+async def health() -> dict:
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "providers": {
+            "gemini": bool(settings.gemini_key),
+            "geoapify": bool(settings.geoapify_api_key),
+            "eia": bool(settings.eia_api_key),
+            "freight_datawatch": bool(settings.freight_datawatch_api_key),
+            "nws": True,
+        },
+        "model": settings.gemini_model,
+        "max_images": settings.max_images_per_analysis,
+        "api_auth": bool(settings.api_secret),
+    }
+
+
+@app.post("/analyze")
+async def analyze(
+    request: Request,
+    mpg: float | None = Query(default=None),
+    location: str | None = Query(default=None),
+):
+    _authorize(request)
+    settings = get_settings()
+    content_type = (request.headers.get("content-type") or "").lower()
+
+    images: list[bytes] = []
+    mime_types: list[str] = []
+    parsed_mpg = mpg
+    parsed_location: LocationInput | str | None = location
+
+    if content_type.startswith("application/json"):
+        try:
+            payload = AnalyzeRequest.model_validate(await request.json())
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        encoded = list(payload.images_base64)
+        if payload.image_base64:
+            encoded.insert(0, payload.image_base64)
+        images = [_decode_base64(value) for value in encoded]
+        mime_types = [_detect_mime(data) for data in images]
+        parsed_mpg = payload.mpg
+        parsed_location = payload.location
+    elif content_type.startswith("image/"):
+        raw = await request.body()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty image body.")
+        images = [raw]
+        mime_types = [content_type.split(";")[0].strip()]
+        if parsed_mpg is None:
+            raise HTTPException(status_code=422, detail="mpg query parameter is required.")
+    else:
+        raise HTTPException(
+            status_code=415,
+            detail="Use application/json or send a raw image/* body.",
+        )
+
+    if not images:
+        raise HTTPException(status_code=422, detail="At least one screenshot is required.")
+    if len(images) > settings.max_images_per_analysis:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Too many screenshots (max {settings.max_images_per_analysis}).",
+        )
+    if parsed_mpg is None or parsed_mpg <= 0:
+        raise HTTPException(status_code=422, detail="mpg must be greater than zero.")
+
+    try:
+        state = await run_analysis(
+            interface="rest",
+            images=images,
+            image_mime_types=mime_types,
+            mpg=float(parsed_mpg),
+            current_location=_as_location(parsed_location),
+        )
+    except Exception as exc:  # unexpected provider or graph failure
+        raise HTTPException(status_code=502, detail=f"Analysis failed: {exc}") from exc
+
+    if state.get("error"):
+        raise HTTPException(status_code=422, detail=state["error"])
+
+    return JSONResponse(content=state["output"])

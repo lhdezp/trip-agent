@@ -1,0 +1,1 @@
+"""Truck load analyzer."""
