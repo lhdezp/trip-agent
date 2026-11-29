@@ -17,12 +17,12 @@ router = Router()
 logger = logging.getLogger(__name__)
 
 HELP = (
-    "Truck Load Analyzer\n\n"
-    "1. Send one or more screenshots of the load offer.\n"
-    "2. Send your truck MPG with /mpg 6.5\n"
-    "3. Share your current location with the attachment button or send /location Dallas, TX\n\n"
-    "When the screenshot, MPG and location are available, the analysis is sent automatically.\n"
-    "Commands: /mpg <value>, /location <city, state>, /reset"
+    "Analizador de Carga de Camión\n\n"
+    "1. Envía una o más capturas de pantalla de la oferta de carga.\n"
+    "2. Envía el MPG de tu camión con /mpg 6.5\n"
+    "3. Compartí tu ubicación actual con el botón de adjunto o enviá /location Dallas, TX\n\n"
+    "Cuando tengas la captura, el MPG y la ubicación, el análisis se envía automáticamente.\n"
+    "Comandos: /mpg <valor>, /location <ciudad, estado>, /reset"
 )
 
 
@@ -79,7 +79,7 @@ async def _run_and_reply(message: Message, bot: Bot, session: ChatSession) -> No
         )
     except Exception as exc:  # provider or graph failure
         logger.exception("Telegram analysis failed for chat %s", message.chat.id)
-        await message.answer(f"Analysis failed: {exc}")
+        await message.answer(f"Fallo el análisis: {exc}")
         return
     finally:
         session.images.clear()
@@ -87,10 +87,10 @@ async def _run_and_reply(message: Message, bot: Bot, session: ChatSession) -> No
 
     if state.get("error"):
         logger.warning("telegram: analysis stopped: %s", state["error"])
-        await message.answer(f"Analysis stopped: {state['error']}")
+        await message.answer(f"El análisis se detuvo: {state['error']}")
         return
 
-    text = state.get("output") or "No output was produced."
+    text = state.get("output") or "No se produjo ninguna salida."
     for chunk in _chunks(str(text)):
         await message.answer(chunk)
     logger.info("telegram: reply sent to chat %s", message.chat.id)
@@ -105,14 +105,14 @@ async def _maybe_run(message: Message, bot: Bot, session: ChatSession) -> None:
         session.location,
     )
     if not session.images:
-        await message.answer("Send a screenshot of the load offer first.")
+        await message.answer("Primero enviá una captura de pantalla de la oferta de carga.")
         return
     if session.mpg is None:
-        await message.answer("What is your truck MPG? Send /mpg 6.5")
+        await message.answer("¿Cuál es el MPG de tu camión? Enviá /mpg 6.5")
         return
     if session.location is None:
         await message.answer(
-            "Share your current location with the attachment button or send /location City, ST."
+            "Compartí tu ubicación actual con el botón de adjunto o enviá /location Ciudad, ST."
         )
         return
     await _run_and_reply(message, bot, session)
@@ -126,18 +126,18 @@ async def cmd_start(message: Message) -> None:
 @router.message(Command("reset"))
 async def cmd_reset(message: Message) -> None:
     SESSIONS.pop(message.chat.id, None)
-    await message.answer("Session cleared.")
+    await message.answer("Sesión limpiada.")
 
 
 @router.message(Command("mpg"))
 async def cmd_mpg(message: Message, command: CommandObject, bot: Bot) -> None:
     value = _parse_mpg(command.args)
     if value is None:
-        await message.answer("Usage: /mpg 6.5")
+        await message.answer("Uso: /mpg 6.5")
         return
     session = _session(message)
     session.mpg = value
-    await message.answer(f"MPG set to {value:g}.")
+    await message.answer(f"MPG establecido en {value:g}.")
     await _maybe_run(message, bot, session)
 
 
@@ -145,11 +145,11 @@ async def cmd_mpg(message: Message, command: CommandObject, bot: Bot) -> None:
 async def cmd_location(message: Message, command: CommandObject, bot: Bot) -> None:
     text = (command.args or "").strip()
     if not text:
-        await message.answer("Usage: /location Dallas, TX")
+        await message.answer("Uso: /location Dallas, TX")
         return
     session = _session(message)
     session.location = LocationInput(text=text)
-    await message.answer(f"Location set to {text}.")
+    await message.answer(f"Ubicación establecida en {text}.")
     await _maybe_run(message, bot, session)
 
 
@@ -160,7 +160,7 @@ async def on_location(message: Message, bot: Bot) -> None:
         return
     session = _session(message)
     session.location = LocationInput(lat=location.latitude, lon=location.longitude)
-    await message.answer("Location received.")
+    await message.answer("Ubicación recibida.")
     await _maybe_run(message, bot, session)
 
 
@@ -171,7 +171,7 @@ async def on_photo(message: Message, bot: Bot) -> None:
     photo = message.photo[-1]
     buffer = await bot.download(photo.file_id)
     if buffer is None:
-        await message.answer("Could not download the screenshot.")
+        await message.answer("No se pudo descargar la captura.")
         return
     session.images.append(buffer.getvalue())
     session.mime_types.append("image/jpeg")
@@ -189,13 +189,13 @@ async def on_photo(message: Message, bot: Bot) -> None:
 async def on_document(message: Message, bot: Bot) -> None:
     document = message.document
     if document is None or not (document.mime_type or "").startswith("image/"):
-        await message.answer("Send an image file or a screenshot.")
+        await message.answer("Enviá un archivo de imagen o una captura.")
         return
     settings = get_settings()
     session = _session(message)
     buffer = await bot.download(document.file_id)
     if buffer is None:
-        await message.answer("Could not download the file.")
+        await message.answer("No se pudo descargar el archivo.")
         return
     session.images.append(buffer.getvalue())
     session.mime_types.append(document.mime_type or "image/jpeg")
@@ -215,18 +215,18 @@ async def on_text(message: Message, bot: Bot) -> None:
     if not text:
         return
     if text.startswith("/"):
-        await message.answer("Unknown command. Send /help to see the available commands.")
+        await message.answer("Comando desconocido. Enviá /help para ver los comandos disponibles.")
         return
     session = _session(message)
     mpg = _parse_mpg(text) if text.replace(".", "", 1).replace(",", "", 1).isdigit() else None
     if mpg is not None and session.mpg is None:
         session.mpg = mpg
-        await message.answer(f"MPG set to {mpg:g}.")
+        await message.answer(f"MPG establecido en {mpg:g}.")
     elif session.location is None:
         session.location = LocationInput(text=text)
-        await message.answer(f"Location set to {text}.")
+        await message.answer(f"Ubicación establecida en {text}.")
     else:
-        await message.answer("Send a screenshot of the load offer to start the analysis.")
+        await message.answer("Enviá una captura de la oferta de carga para comenzar el análisis.")
         return
     await _maybe_run(message, bot, session)
 
@@ -234,16 +234,16 @@ async def on_text(message: Message, bot: Bot) -> None:
 async def _poll() -> None:
     settings = get_settings()
     if not settings.telegram_bot_token:
-        raise SystemExit("TELEGRAM_BOT_TOKEN is not configured.")
+        raise SystemExit("TELEGRAM_BOT_TOKEN no está configurado.")
     bot = Bot(token=settings.telegram_bot_token, default=DefaultBotProperties(parse_mode=None))
     dispatcher = Dispatcher()
     dispatcher.include_router(router)
     await bot.set_my_commands(
         [
-            BotCommand(command="mpg", description="Set truck MPG"),
-            BotCommand(command="location", description="Set current location"),
-            BotCommand(command="reset", description="Clear the current session"),
-            BotCommand(command="help", description="Show usage"),
+            BotCommand(command="mpg", description="Establecer el MPG del camión"),
+            BotCommand(command="location", description="Establecer la ubicación actual"),
+            BotCommand(command="reset", description="Limpiar la sesión actual"),
+            BotCommand(command="help", description="Mostrar cómo usar el bot"),
         ]
     )
     await dispatcher.start_polling(bot)

@@ -81,7 +81,7 @@ async def diesel_prices(
 ) -> FuelResult:
     if not settings.eia_api_key:
         logger.warning("EIA: API key not configured")
-        return FuelResult(error="EIA_API_KEY is not configured")
+        return FuelResult(error="EIA_API_KEY no está configurada")
 
     prices: list[FuelPrice] = []
     errors: list[str] = []

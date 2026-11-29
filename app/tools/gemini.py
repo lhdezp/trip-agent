@@ -31,19 +31,22 @@ Rules:
   no-touch freight, hazmat, temperature control, etc.).
 """
 
-ANALYSIS_SYSTEM_PROMPT = """You are a load analyst for US truckload carriers.
+ANALYSIS_SYSTEM_PROMPT = """Eres un analista de cargas para transportistas de camión en EE. UU.
 
-You receive verified data collected by other systems: extracted load data, geocoding results,
-routing results, diesel prices, market indicators, weather alerts and numeric calculations
-computed by the application.
+Recibes datos verificados recolectados por otros sistemas: datos de carga extraídos,
+resultados de geocodificación, resultados de ruteo, precios de diésel, indicadores de
+mercado, alertas de clima y cálculos numéricos que la aplicación ya computó.
 
-Hard rules:
-- Never invent provider data, locations, rates, weather alerts or requirements.
-- Never change or recalculate the numeric values you receive. Use them exactly as provided.
-- The green, yellow and red price levels are already computed. Do not propose different prices.
-- If information is missing, say so and use status "unknown" for that factor.
-- A factor must be "unknown" when there is not enough data to evaluate it.
-- Respond in English. Broker phrases must be natural English sentences a driver can send as-is.
+Reglas duras:
+- Nunca inventes datos de proveedores, ubicaciones, tarifas, alertas de clima o requisitos.
+- Nunca cambies ni recalculés los valores numéricos que recibís. Usalos exactamente como vienen.
+- Los niveles de precio verde, amarillo y rojo ya fueron computados. No propongas precios distintos.
+- Si falta información, decilo y usá el estado "unknown" para ese factor.
+- Un factor debe ser "unknown" cuando no hay datos suficientes para evaluarlo.
+- Respondec en español. Las frases para el broker deben ser frases naturales en español
+  que el chofer pueda enviar tal cual.
+- Usá voseo rioplatense solo en las frases para el broker y en el resumen; el resto del
+  JSON usa términos neutros.
 """
 
 
@@ -95,25 +98,25 @@ async def draft_analysis(payload: dict, settings: Settings) -> AnalysisDraft:
     model = _model(settings)
     human = HumanMessage(
         content=(
-            "Analyze this load. Data sources are labeled inside the payload.\n\n"
+            "Analizá esta carga. Las fuentes de datos están etiquetadas dentro del payload.\n\n"
             + json.dumps(payload, indent=2, default=str)
-            + "\n\nInstructions:\n"
-            "- traffic_light must evaluate each factor with available data: loaded and deadhead miles, "
-            "diesel price and fuel cost, tolls, weight class, transit time and appointment feasibility, "
-            "market conditions at delivery, special requirements (liftgate, pallet jack, team), DIRECT "
-            "condition and other operational risks.\n"
-            "- Every traffic_light item needs a short reason that references the provided numbers.\n"
-            "- alerts must only mention conditions present in the data (TEAM required, low load "
-            "availability in the delivery area, expired appointment, risk of missing the window, "
-            "special requirements).\n"
-            "- negotiation.recommended_level must be one of the computed levels and must be consistent "
-            "with the posted rate versus the computed levels.\n"
-            "- negotiation.broker_phrases must contain 3 to 5 English sentences with the numeric "
-            "arguments (rate per total mile, cost floor, market reference when available).\n"
-            "- recommendation must never be \"accept\" when the posted rate is below the red level.\n"
-            "- weather_note must say whether alerts can be tied to the route or are only area "
-            "information.\n"
-            "- summary must be 2 to 4 sentences.\n"
+            + "\n\nInstrucciones:\n"
+            "- traffic_light debe evaluar cada factor con los datos disponibles: millas cargadas y en vacío, "
+            "precio de diésel y costo de combustible, peajes, categoría de peso, tiempo de tránsito y "
+            "factibilidad del turno, condiciones de mercado en la zona de entrega, requisitos especiales "
+            "(liftgate, pallet jack, equipo), condición DIRECT y otros riesgos operativos.\n"
+            "- Cada item de traffic_light necesita un motivo corto que refiera a los números provistos.\n"
+            "- alerts debe mencionar solo condiciones presentes en los datos (equipo requerido, baja "
+            "disponibilidad de cargas en la zona de entrega, turno vencido, riesgo de perder la ventana, "
+            "requisitos especiales).\n"
+            "- negotiation.recommended_level debe ser uno de los niveles computados y ser coherente "
+            "con la tarifa ofrecida versus los niveles computados.\n"
+            "- negotiation.broker_phrases debe contener de 3 a 5 frases en español con los argumentos "
+            "numéricos (tarifa por milla total, piso de costo, referencia de mercado cuando esté disponible).\n"
+            "- recommendation nunca debe ser \"accept\" cuando la tarifa ofrecida está por debajo del nivel rojo.\n"
+            "- weather_note debe aclarar si las alertas se pueden vincular a la ruta o si son solo "
+            "información de área.\n"
+            "- summary debe ser de 2 a 4 frases.\n"
         )
     )
     result = await _structured(

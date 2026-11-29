@@ -86,7 +86,7 @@ async def market_snapshot(
 ) -> MarketResult:
     if not settings.freight_datawatch_api_key:
         logger.warning("Freight: API key not configured")
-        return MarketResult(error="FREIGHT_DATAWATCH_API_KEY is not configured")
+        return MarketResult(error="FREIGHT_DATAWATCH_API_KEY no está configurada")
 
     base = settings.freight_datawatch_base_url.rstrip("/")
     headers = _headers(settings)
@@ -138,6 +138,6 @@ async def market_snapshot(
     if not result.headline and not result.takeaways and result.reference_rate_per_mile is None:
         result.available = False
         result.coverage = "unavailable"
-        result.error = "; ".join(errors) or "No market data available"
+        result.error = "; ".join(errors) or "No hay datos de mercado disponibles"
 
     return result

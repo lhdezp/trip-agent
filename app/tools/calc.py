@@ -95,10 +95,10 @@ def _parse_window_end(value: str | None) -> tuple[datetime | None, list[str]]:
         return None, notes
     if len(text) == 10:
         parsed = parsed.replace(hour=23, minute=59)
-        notes.append("Pickup window end has no time; end of day was assumed.")
+        notes.append("El fin de la ventana de recogida no tiene hora; se asumió el final del día.")
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-        notes.append("Pickup window end has no timezone; it was interpreted as UTC.")
+        notes.append("El fin de la ventana de recogida no tiene zona horaria; se interpretó como UTC.")
     return parsed, notes
 
 
@@ -121,13 +121,13 @@ def build_calculations(
     if deadhead_miles is not None and loaded_miles is not None:
         total_miles = round(deadhead_miles + loaded_miles, 1)
     else:
-        unavailable.append("Total miles cannot be computed without both deadhead and loaded distances.")
+        unavailable.append("Las millas totales no se pueden calcular sin las distancias en vacío y cargado.")
 
     loaded_hours, loaded_basis = _segment_hours(routes.loaded, settings)
     deadhead_hours, deadhead_basis = _segment_hours(routes.deadhead, settings)
     if loaded_basis == "estimated" or deadhead_basis == "estimated":
         assumptions.append(
-            f"Average speed of {settings.average_speed_mph:g} mph was used where road duration was unavailable."
+            f"Se usó una velocidad promedio de {settings.average_speed_mph:g} mph donde la duración por ruta no estaba disponible."
         )
 
     fuel_gallons = None
@@ -137,9 +137,9 @@ def build_calculations(
     if fuel_gallons is not None and fuel.used_price_per_gallon is not None:
         fuel_cost = round(fuel_gallons * fuel.used_price_per_gallon, 2)
     elif fuel.used_price_per_gallon is None:
-        unavailable.append("Fuel cost cannot be computed without a diesel price.")
+        unavailable.append("El costo de combustible no se puede calcular sin un precio de diésel.")
     elif total_miles is None:
-        unavailable.append("Fuel cost cannot be computed without total miles.")
+        unavailable.append("El costo de combustible no se puede calcular sin las millas totales.")
 
     toll_present = None
     toll_flags = [routes.loaded.toll, routes.deadhead.toll]
@@ -149,12 +149,12 @@ def build_calculations(
         toll_present = False
     if toll_present:
         assumptions.append(
-            "Toll cost is not provided by the maps provider; only toll presence is reported."
+            "El proveedor de mapas no provee el costo de peajes; solo se reporta su presencia."
         )
 
     cost_floor = fuel_cost
     if cost_floor is not None and toll_present:
-        assumptions.append("Toll cost is excluded from the cost floor.")
+        assumptions.append("El costo de peajes queda excluido del piso de costo.")
 
     break_even_rpm = None
     if cost_floor is not None and total_miles:
@@ -186,36 +186,36 @@ def build_calculations(
     window_end, window_notes = _parse_window_end(pickup.window_end if pickup else None)
     appointment_notes.extend(window_notes)
     if window_end is None:
-        appointment_notes.append("Pickup window end is not available.")
+        appointment_notes.append("El fin de la ventana de recogida no está disponible.")
     elif deadhead_hours is None:
-        appointment_notes.append("Deadhead travel time is not available to verify the pickup window.")
+        appointment_notes.append("El tiempo de viaje en vacío no está disponible para verificar la ventana de recogida.")
     else:
         if window_end < now:
             appointment_status = "expired"
-            appointment_notes.append("Pickup window already expired.")
+            appointment_notes.append("La ventana de recogida ya venció.")
         else:
             eta = now + timedelta(hours=deadhead_hours)
             if eta > window_end:
                 appointment_status = "at_risk"
-                appointment_notes.append("Estimated arrival is after the pickup window end.")
+                appointment_notes.append("La llegada estimada es posterior al fin de la ventana de recogida.")
             else:
                 appointment_status = "ok"
-                appointment_notes.append("Estimated arrival is within the pickup window.")
+                appointment_notes.append("La llegada estimada está dentro de la ventana de recogida.")
 
     if deadhead_hours is not None and loaded_hours is not None:
         drive_hours = deadhead_hours + loaded_hours
         if drive_hours > settings.max_drive_hours_per_day:
             assumptions.append(
-                f"Driving time ({drive_hours:.1f} h) exceeds {settings.max_drive_hours_per_day:g} h; "
-                "a break or a team driver may be required."
+                f"El tiempo de manejo ({drive_hours:.1f} h) supera las {settings.max_drive_hours_per_day:g} h; "
+                "puede requerirse una pausa o un chofer de equipo."
             )
 
     if deadhead_miles is None:
-        unavailable.append("Deadhead miles are not available.")
+        unavailable.append("Las millas en vacío no están disponibles.")
     if loaded_miles is None:
-        unavailable.append("Loaded miles are not available.")
+        unavailable.append("Las millas cargadas no están disponibles.")
     if posted_rate is None:
-        unavailable.append("Posted rate was not found in the screenshot.")
+        unavailable.append("No se encontró la tarifa ofrecida en la captura.")
 
     transit_hours = round(loaded_hours, 2) if loaded_hours is not None else None
 

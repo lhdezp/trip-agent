@@ -41,7 +41,7 @@ async def geocode_text(text: str, settings: Settings, label: str) -> GeocodedLoc
         return GeocodedLocation(
             label=label,
             source="unavailable",
-            error="GEOAPIFY_API_KEY is not configured",
+            error="GEOAPIFY_API_KEY no está configurada",
         )
 
     params = {
@@ -68,7 +68,7 @@ async def geocode_text(text: str, settings: Settings, label: str) -> GeocodedLoc
         return GeocodedLocation(
             label=label,
             source="unavailable",
-            error=f"Geoapify could not resolve '{text}'",
+            error=f"Geoapify no pudo resolver '{text}'",
         )
 
     item = results[0]
@@ -98,7 +98,7 @@ async def geocode_input(location: LocationInput, settings: Settings, label: str)
         return GeocodedLocation(
             label=label,
             source="unavailable",
-            error="No coordinates or location text were provided",
+            error="No se proporcionaron coordenadas ni texto de ubicación",
         )
     return await geocode_text(location.text, settings, label)
 
@@ -169,7 +169,7 @@ async def road_route(
                 from_label=from_label,
                 to_label=to_label,
                 method="unavailable",
-                error="Missing coordinates for one of the route endpoints",
+                error="Faltan coordenadas para uno de los extremos de la ruta",
             ),
             [],
         )

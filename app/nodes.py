@@ -62,14 +62,14 @@ async def extract_node(state: AnalysisState) -> dict:
     if not images:
         logger.warning("extract: no screenshots provided")
         return {
-            "error": "No screenshots were provided.",
+            "error": "No se enviaron capturas de pantalla.",
             "issues": _issues(
                 state,
                 DataIssue(
                     source="input",
                     status="missing",
-                    detail="No screenshots were provided.",
-                    impact="The analysis cannot start.",
+                    detail="No se enviaron capturas de pantalla.",
+                    impact="El análisis no puede comenzar.",
                 ),
             ),
         }
@@ -96,14 +96,14 @@ async def extract_node(state: AnalysisState) -> dict:
     except Exception as exc:  # provider errors must degrade gracefully
         logger.exception("extract: Gemini extraction failed")
         return {
-            "error": f"Gemini could not extract the load data: {exc}",
+            "error": f"Gemini no pudo extraer los datos de la carga: {exc}",
             "issues": _issues(
                 state,
                 DataIssue(
                     source="gemini-extraction",
                     status="failed",
                     detail=str(exc),
-                    impact="No load data was extracted, so no analysis was produced.",
+                    impact="No se extrajeron datos de carga, por lo que no se produjo análisis.",
                 ),
             ),
         }
@@ -119,14 +119,14 @@ async def extract_node(state: AnalysisState) -> dict:
         logger.warning("extract: Gemini did not identify a %s stop", missing)
         return {
             "load": load,
-            "error": f"Gemini could not identify a {missing} location in the screenshot.",
+            "error": f"Gemini no pudo identificar una ubicación de {missing} en la captura.",
             "issues": _issues(
                 state,
                 DataIssue(
                     source="gemini-extraction",
                     status="missing",
-                    detail=f"No {missing} city or ZIP was identified.",
-                    impact="Geocoding, routing and cost calculations were skipped.",
+                    detail=f"No se identificó una ciudad ni ZIP de {missing}.",
+                    impact="Se omitieron geocodificación, ruteo y cálculos de costo.",
                 ),
             ),
         }
@@ -143,8 +143,8 @@ async def extract_node(state: AnalysisState) -> dict:
             DataIssue(
                 source="gemini-extraction",
                 status="partial",
-                detail="Fields not found in the screenshot: " + ", ".join(load.missing_fields),
-                impact="Those fields are reported as unavailable.",
+                detail="Campos no encontrados en la captura: " + ", ".join(load.missing_fields),
+                impact="Esos campos se reportan como no disponibles.",
             )
         )
     return {"load": load, "issues": _issues(state, *new_issues)}
@@ -155,20 +155,20 @@ async def geocode_node(state: AnalysisState) -> dict:
     load = state["load"]
 
     current_input = LocationInput.model_validate(state.get("current_location") or {})
-    current = await geoapify.geocode_input(current_input, settings, "Current truck location")
+    current = await geoapify.geocode_input(current_input, settings, "Ubicación actual del camión")
     if current.lat is None or current.lon is None:
         logger.warning(
             "geocode: current location unresolved (%s)", current.error
         )
         return {
-            "error": f"Current truck location could not be resolved: {current.error}",
+            "error": f"No se pudo resolver la ubicación actual del camión: {current.error}",
             "issues": _issues(
                 state,
                 DataIssue(
                     source="geoapify-geocoding",
                     status="failed",
-                    detail=current.error or "Current location not resolved.",
-                    impact="Deadhead miles and fuel cost were not calculated.",
+                    detail=current.error or "La ubicación actual no pudo resolverse.",
+                    impact="Las millas en vacío y el costo de combustible no se calcularon.",
                 ),
             ),
         }
@@ -183,8 +183,8 @@ async def geocode_node(state: AnalysisState) -> dict:
     )
 
     origin, destination = await asyncio.gather(
-        geoapify.geocode_text(_stop_text(pickup), settings, "Pickup"),
-        geoapify.geocode_text(_stop_text(delivery), settings, "Delivery"),
+        geoapify.geocode_text(_stop_text(pickup), settings, "Recogida"),
+        geoapify.geocode_text(_stop_text(delivery), settings, "Entrega"),
     )
 
     unresolved = [
@@ -197,14 +197,14 @@ async def geocode_node(state: AnalysisState) -> dict:
         logger.warning("geocode: %s", details)
         return {
             "geocoding": [current, origin, destination],
-            "error": f"Origin or destination could not be resolved. {details}",
+            "error": f"No se pudo resolver el origen o el destino. {details}",
             "issues": _issues(
                 state,
                 DataIssue(
                     source="geoapify-geocoding",
                     status="failed",
                     detail=details,
-                    impact="Routing and cost calculations were skipped.",
+                    impact="Se omitieron el ruteo y los cálculos de costo.",
                 ),
             ),
         }
@@ -216,8 +216,8 @@ async def geocode_node(state: AnalysisState) -> dict:
                 DataIssue(
                     source="geoapify-geocoding",
                     status="approximate",
-                    detail=f"{location.label} was geocoded with low confidence ({location.confidence:.2f}).",
-                    impact="Distances for that point may be inaccurate.",
+                    detail=f"{location.label} se geocodificó con baja confianza ({location.confidence:.2f}).",
+                    impact="Las distancias para ese punto pueden ser inexactas.",
                 )
             )
 
@@ -237,8 +237,8 @@ async def routes_node(state: AnalysisState) -> dict:
     destination = state["destination"]
 
     deadhead_pair, loaded_pair = await asyncio.gather(
-        geoapify.road_route(current, origin, settings, "Current location", "Pickup"),
-        geoapify.road_route(origin, destination, settings, "Pickup", "Delivery"),
+        geoapify.road_route(current, origin, settings, "Ubicación actual", "Recogida"),
+        geoapify.road_route(origin, destination, settings, "Recogida", "Entrega"),
     )
     deadhead, _ = deadhead_pair
     loaded, samples = loaded_pair
@@ -256,10 +256,10 @@ async def routes_node(state: AnalysisState) -> dict:
                     source="geoapify-routing",
                     status="approximate",
                     detail=(
-                        f"{segment.from_label} -> {segment.to_label} uses straight-line (Haversine) "
-                        f"distance because no road route was returned: {segment.error}"
+                        f"{segment.from_label} -> {segment.to_label} usa distancia en línea recta "
+                        f"(Haversine) porque no se devolvió una ruta por camino: {segment.error}"
                     ),
-                    impact="Distance is not a road distance and toll information is unavailable.",
+                    impact="La distancia no es por camino y la información de peajes no está disponible.",
                 )
             )
 
@@ -298,7 +298,7 @@ async def fuel_market_node(state: AnalysisState) -> dict:
 
     fuel, market = await asyncio.gather(
         eia.diesel_prices(
-            [("Origin (pickup)", origin.state), ("Destination (delivery)", destination.state)],
+            [("Origen (recogida)", origin.state), ("Destino (entrega)", destination.state)],
             settings,
         ),
         freight.market_snapshot(
@@ -316,8 +316,8 @@ async def fuel_market_node(state: AnalysisState) -> dict:
             DataIssue(
                 source="eia",
                 status="failed" if fuel.error else "missing",
-                detail=fuel.error or "No diesel price available.",
-                impact="Fuel cost, cost floor and suggested prices were not computed.",
+                detail=fuel.error or "No hay precio de diésel disponible.",
+                impact="No se calcularon costo de combustible, piso de costo ni precios sugeridos.",
             )
         )
     elif fuel.used_coverage != "state":
@@ -326,11 +326,11 @@ async def fuel_market_node(state: AnalysisState) -> dict:
                 source="eia",
                 status="partial",
                 detail=(
-                    f"Diesel price uses {fuel.used_coverage} coverage"
-                    + (f" for the week of {fuel.used_period}" if fuel.used_period else "")
+                    f"El precio de diésel usa cobertura {fuel.used_coverage}"
+                    + (f" para la semana del {fuel.used_period}" if fuel.used_period else "")
                     + "."
                 ),
-                impact="The fuel cost is not based on a state-level price.",
+                impact="El costo de combustible no se basa en un precio a nivel de estado.",
             )
         )
 
@@ -339,8 +339,8 @@ async def fuel_market_node(state: AnalysisState) -> dict:
             DataIssue(
                 source="freight-data-watch",
                 status="failed" if market.error else "missing",
-                detail=market.error or "No market data available.",
-                impact="Suggested prices rely on the cost-based heuristic only.",
+                detail=market.error or "No hay datos de mercado disponibles.",
+                impact="Los precios sugeridos se basan solo en la heurística de costos.",
             )
         )
     elif market.reference_rate_per_mile is None:
@@ -348,8 +348,8 @@ async def fuel_market_node(state: AnalysisState) -> dict:
             DataIssue(
                 source="freight-data-watch",
                 status="partial",
-                detail="No lane-specific rate matched this origin/destination pair.",
-                impact="Market data is national context only and was not used as a lane reference.",
+                detail="Ninguna tarifa específica de lane coincidió con este par origen/destino.",
+                impact="Los datos de mercado son solo contexto nacional y no se usaron como referencia de lane.",
             )
         )
 
@@ -366,11 +366,11 @@ async def weather_node(state: AnalysisState) -> dict:
         return {
             "weather": WeatherResult(
                 coverage="unavailable",
-                error="No route points available for weather checks.",
+                error="No hay puntos de ruta disponibles para revisar el clima.",
             )
         }
 
-    labels = [f"Route point {index + 1}" for index in range(len(points))]
+    labels = [f"Punto de ruta {index + 1}" for index in range(len(points))]
     weather = await nws.active_alerts(points, labels, coverage, settings)
 
     new_issues: list[DataIssue] = []
@@ -380,7 +380,7 @@ async def weather_node(state: AnalysisState) -> dict:
                 source="nws",
                 status="failed",
                 detail=weather.error,
-                impact="Weather alerts are not available for this analysis.",
+                impact="Las alertas de clima no están disponibles para este análisis.",
             )
         )
 
@@ -400,6 +400,17 @@ async def calculate_node(state: AnalysisState) -> dict:
     return {"calculations": calculations}
 
 
+COVERAGE_LABELS = {
+    "state": "estado",
+    "padd": "PADD",
+    "national": "nacional",
+    "lane": "lane",
+    "route": "ruta",
+    "endpoints": "extremos",
+    "unavailable": "no disponible",
+}
+
+
 def _build_quality(state: AnalysisState) -> DataQuality:
     issues = state.get("issues", [])
     calculations = state.get("calculations")
@@ -415,11 +426,13 @@ def _build_quality(state: AnalysisState) -> DataQuality:
         approximations.extend(calculations.assumptions)
 
     if fuel and fuel.used_price_per_gallon is not None:
-        period = f" (week of {fuel.used_period})" if fuel.used_period else ""
-        coverage_notes.append(f"Diesel coverage: {fuel.used_coverage}{period}")
+        period = f" (semana del {fuel.used_period})" if fuel.used_period else ""
+        coverage = COVERAGE_LABELS.get(fuel.used_coverage, fuel.used_coverage)
+        coverage_notes.append(f"Cobertura de diésel: {coverage}{period}")
 
     if market and market.available:
-        coverage_notes.append(f"Market coverage: {market.coverage}")
+        coverage = COVERAGE_LABELS.get(market.coverage, market.coverage)
+        coverage_notes.append(f"Cobertura de mercado: {coverage}")
 
     return DataQuality(
         failed_sources=_unique(issue.source for issue in issues if issue.status == "failed"),
@@ -445,27 +458,27 @@ def _fallback_draft(calculations: Calculations, error: str) -> AnalysisDraft:
     return AnalysisDraft(
         recommendation=recommendation,  # type: ignore[arg-type]
         summary=(
-            "AI interpretation is unavailable, so only the numeric analysis is shown. "
-            f"Reason: {error}"
+            "La interpretación de IA no está disponible, así que solo se muestra "
+            f"el análisis numérico. Motivo: {error}"
         ),
         negotiation=NegotiationDraft(
             recommended_level="yellow",
             rationale=[
-                f"Cost floor: {calculations.cost_floor} USD "
-                f"({calculations.break_even_rpm_total} USD per total mile)."
+                f"Piso de costo: {calculations.cost_floor} USD "
+                f"({calculations.break_even_rpm_total} USD por milla total)."
             ],
             broker_phrases=[],
         ),
         traffic_light=[
             TrafficLightDraft(
-                factor="AI interpretation",
+                factor="Interpretación IA",
                 status="unknown",
-                reason="Gemini did not return the qualitative analysis.",
+                reason="Gemini no devolvió el análisis cualitativo.",
             )
         ],
         alerts=[],
-        risks=["Qualitative evaluation, broker phrases and recommendations are unavailable."],
-        weather_note="Weather alerts are listed without an AI interpretation.",
+        risks=["La evaluación cualitativa, las frases para broker y la recomendación no están disponibles."],
+        weather_note="Las alertas de clima se listan sin una interpretación de IA.",
     )
 
 
@@ -497,7 +510,7 @@ async def analyze_node(state: AnalysisState) -> dict:
                 source="gemini-analysis",
                 status="failed",
                 detail=str(exc),
-                impact="Qualitative analysis and broker phrases are unavailable.",
+                impact="El análisis cualitativo y las frases para broker no están disponibles.",
             )
         )
         quality = _build_quality({**state, "issues": _issues(state, *new_issues)})
@@ -514,7 +527,7 @@ async def analyze_node(state: AnalysisState) -> dict:
     ):
         draft = draft.model_copy(update={"recommendation": "negotiate"})
         risks.append(
-            "Recommendation downgraded to negotiate: the posted rate is below the red level."
+            "La recomendación se degradó a negociar: la tarifa ofrecida está por debajo del nivel rojo."
         )
 
     chosen = levels.get(draft.negotiation.recommended_level) or levels.get("yellow")

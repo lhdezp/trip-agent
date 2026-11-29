@@ -26,7 +26,7 @@ async def active_alerts(
 ) -> WeatherResult:
     if not points:
         logger.warning("NWS: no points available to check")
-        return WeatherResult(coverage="unavailable", error="No points available to check")
+        return WeatherResult(coverage="unavailable", error="No hay puntos disponibles para verificar")
 
     collected: dict[str, WeatherAlert] = {}
     errors: list[str] = []

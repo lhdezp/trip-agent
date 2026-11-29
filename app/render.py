@@ -2,51 +2,101 @@ from app.models import AnalysisResponse, LoadData, PriceLevel
 
 LIGHT = {"green": "🟢", "yellow": "🟡", "red": "🔴", "unknown": "⚪"}
 
+STATUS_LABELS = {
+    "green": "verde",
+    "yellow": "amarillo",
+    "red": "rojo",
+    "unknown": "desconocido",
+}
+
+RECOMMENDATION_LABELS = {
+    "accept": "ACEPTAR",
+    "negotiate": "NEGOCIAR",
+    "reject": "RECHAZAR",
+}
+
+FACTORS_LABELS = {
+    "Miles": "Millas",
+    "Diesel price": "Precio de diésel",
+    "Fuel cost": "Costo de combustible",
+    "Tolls": "Peajes",
+    "Weight": "Peso",
+    "Weight class": "Categoría de peso",
+    "Transit time": "Tiempo de tránsito",
+    "Appointment": "Turno / cita",
+    "Market": "Mercado",
+    "Liftgate": "Liftgate",
+    "Pallet jack": "Pallet jack",
+    "Direct": "DIRECT",
+    "Team": "Equipo",
+    "Weather": "Clima",
+    "AI interpretation": "Interpretación IA",
+    "Equipment": "Equipo",
+    "Driver": "Chofer",
+}
+
+
+SOURCE_LABELS = {
+    "input": "entrada",
+    "gemini-extraction": "Gemini (extracción)",
+    "gemini-analysis": "Gemini (análisis)",
+    "geoapify-geocoding": "Geoapify (geocodificación)",
+    "geoapify-routing": "Geoapify (ruteo)",
+    "eia": "EIA (diésel)",
+    "freight-data-watch": "Freight Data Watch (mercado)",
+    "nws": "NWS (clima)",
+}
+
 
 def _money(value: float | None) -> str:
     if value is None:
-        return "n/a"
+        return "n/d"
     return f"${value:,.2f}"
 
 
 def _num(value: float | None, unit: str = "") -> str:
     if value is None:
-        return "n/a"
+        return "n/d"
     suffix = f" {unit}" if unit else ""
     return f"{value:,.1f}{suffix}"
 
 
 def _clip(value: str | None, limit: int = 160) -> str:
     if not value:
-        return "n/a"
+        return "n/d"
     text = " ".join(value.split())
     return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
 
 def _price_line(level: PriceLevel | None) -> str:
     if level is None:
-        return "⚪ n/a"
+        return "⚪ n/d"
     return (
         f"{LIGHT[level.label]} {_money(level.total_price)} "
-        f"({_money(level.rate_per_total_mile)}/total mi, "
-        f"{_money(level.rate_per_loaded_mile)}/loaded mi)"
+        f"({_money(level.rate_per_total_mile)}/mi total, "
+        f"{_money(level.rate_per_loaded_mile)}/mi cargado)"
     )
 
 
 def _stops(load: LoadData) -> list[str]:
     lines: list[str] = []
+    type_labels = {"pickup": "Recogida", "delivery": "Entrega"}
     for stop in load.stops:
         place = ", ".join(part for part in (stop.city, stop.state, stop.zip) if part)
         window = stop.window_text or " - ".join(
             part for part in (stop.window_start, stop.window_end) if part
         )
-        line = f"- {stop.type.title()}: {place or 'n/a'}"
+        line = f"- {type_labels.get(stop.type, stop.type)}: {place or 'n/d'}"
         if window:
             line += f" | {window}"
         if stop.notes:
             line += f" | {_clip(stop.notes, 80)}"
         lines.append(line)
     return lines
+
+
+def _factor_label(factor: str) -> str:
+    return FACTORS_LABELS.get(factor, factor)
 
 
 def render_text(response: AnalysisResponse) -> str:
@@ -59,35 +109,37 @@ def render_text(response: AnalysisResponse) -> str:
     first = next((stop for stop in load.stops if stop.type == "pickup"), None)
     last = next((stop for stop in reversed(load.stops) if stop.type == "delivery"), None)
     route_label = (
-        f"{first.city or '?'}, {first.state or '?'} -> "
+        f"{first.city or '?'}, {first.state or '?'} → "
         f"{last.city or '?'}, {last.state or '?'}"
         if first and last
-        else "Route n/a"
+        else "Ruta n/d"
     )
 
-    lines: list[str] = ["🚚 LOAD ANALYSIS", route_label]
+    lines: list[str] = ["🚚 ANÁLISIS DE CARGA", route_label]
     if load.post_id or load.broker:
         lines.append(" · ".join(part for part in (load.post_id, load.broker) if part))
 
-    lines += ["", "📦 LOAD"]
+    lines += ["", "📦 CARGA"]
     lines.append(
-        f"Miles: loaded {_num(calc.loaded_miles)} | deadhead {_num(calc.deadhead_miles)} "
+        f"Millas: cargado {_num(calc.loaded_miles)} | vacío {_num(calc.deadhead_miles)} "
         f"| total {_num(calc.total_miles)}"
     )
     weight = (
-        f"{load.weight_lbs:,.0f} lb" if load.weight_lbs is not None else "n/a"
+        f"{load.weight_lbs:,.0f} lb" if load.weight_lbs is not None else "n/d"
     )
+    driver_labels = {"solo": "solo", "team": "equipo", "unknown": "desconocido"}
+    weight_labels = {"light": "liviano", "normal": "normal", "heavy": "pesado", "unknown": "desconocido"}
     lines.append(
-        f"Equipment: {load.equipment_type or 'n/a'} | Driver: {load.driver_type} "
-        f"| Weight: {weight} ({calc.weight_class})"
+        f"Equipo: {load.equipment_type or 'n/d'} | Chofer: {driver_labels.get(load.driver_type, load.driver_type)} "
+        f"| Peso: {weight} ({weight_labels.get(calc.weight_class, calc.weight_class)})"
     )
     if load.posted_rate is not None:
         lines.append(
-            f"Posted: {_money(load.posted_rate)} "
-            f"({_money(calc.posted_rpm_total)}/total mi, {_money(calc.posted_rpm_loaded)}/loaded mi)"
+            f"Oferta: {_money(load.posted_rate)} "
+            f"({_money(calc.posted_rpm_total)}/mi total, {_money(calc.posted_rpm_loaded)}/mi cargado)"
         )
     else:
-        lines.append("Posted rate: n/a")
+        lines.append("Oferta: n/d")
     flags = []
     if load.direct:
         flags.append("DIRECT")
@@ -96,92 +148,102 @@ def render_text(response: AnalysisResponse) -> str:
     if load.pallet_jack:
         flags.append("pallet jack")
     if load.pickup_count or load.drop_count:
-        flags.append(f"{load.pickup_count or '?'} pickup / {load.drop_count or '?'} drop")
+        flags.append(f"{load.pickup_count or '?'} recogidas / {load.drop_count or '?'} entregas")
     if flags:
-        lines.append("Requirements: " + ", ".join(flags))
+        lines.append("Requisitos: " + ", ".join(flags))
     lines.extend(_stops(load))
     if load.notes:
-        lines.append(f"Notes: {_clip(load.notes, 200)}")
+        lines.append(f"Notas: {_clip(load.notes, 200)}")
 
-    lines += ["", "⛽ COSTS"]
+    lines += ["", "⛽ COSTOS"]
+    coverage_labels = {
+        "state": "estado",
+        "padd": "PADD",
+        "national": "nacional",
+        "unavailable": "no disponible",
+    }
     diesel = (
-        f"{_money(fuel.used_price_per_gallon)}/gal ({fuel.used_coverage}"
-        + (f", week of {fuel.used_period}" if fuel.used_period else "")
+        f"{_money(fuel.used_price_per_gallon)}/gal ({coverage_labels.get(fuel.used_coverage, fuel.used_coverage)}"
+        + (f", semana del {fuel.used_period}" if fuel.used_period else "")
         + ")"
         if fuel.used_price_per_gallon is not None
-        else "n/a"
+        else "n/d"
     )
-    lines.append(f"Diesel: {diesel}")
+    lines.append(f"Diésel: {diesel}")
     tolls = (
-        "present (cost not provided by maps provider)"
+        "presente (costo no provisto por el proveedor de mapas)"
         if calc.toll_present
-        else "none reported" if calc.toll_present is False else "n/a"
+        else "ninguno reportado" if calc.toll_present is False else "n/d"
     )
     lines.append(
-        f"Fuel: {_money(calc.fuel_cost)} ({_num(calc.fuel_gallons, 'gal')}) | Tolls: {tolls}"
+        f"Combustible: {_money(calc.fuel_cost)} ({_num(calc.fuel_gallons, 'gal')}) | Peajes: {tolls}"
     )
     lines.append(
-        f"Cost floor: {_money(calc.cost_floor)} | Break-even: {_money(calc.break_even_rpm_total)}/mi"
+        f"Piso de costo: {_money(calc.cost_floor)} | Punto de equilibrio: {_money(calc.break_even_rpm_total)}/mi"
     )
+    transit_basis = {"road": "ruta", "estimated": "estimado", "unavailable": "no disponible"}
     lines.append(
-        f"Margin vs cost: {_money(calc.margin_vs_cost)} | Transit: {_num(calc.transit_hours, 'h')} "
-        f"({calc.transit_hours_basis})"
+        f"Margen vs costo: {_money(calc.margin_vs_cost)} | Tránsito: {_num(calc.transit_hours, 'h')} "
+        f"({transit_basis.get(calc.transit_hours_basis, calc.transit_hours_basis)})"
     )
 
-    lines += ["", f"💵 NEGOTIATION ({negotiation.basis})"]
+    basis_labels = {
+        "market-anchored": "anclado a mercado",
+        "cost-based heuristic": "heurística de costos",
+    }
+    lines += ["", f"💵 NEGOCIACIÓN ({basis_labels.get(negotiation.basis, negotiation.basis)})"]
     lines.append(_price_line(negotiation.green))
     lines.append(_price_line(negotiation.yellow))
     lines.append(_price_line(negotiation.red))
-    lines.append(f"Ask: {_money(negotiation.recommended_ask)}")
+    lines.append(f"Pedir: {_money(negotiation.recommended_ask)}")
     for reason in negotiation.rationale[:4]:
         lines.append(f"- {_clip(reason, 180)}")
     if negotiation.broker_phrases:
-        lines.append("Broker phrases:")
+        lines.append("Frases para broker:")
         for phrase in negotiation.broker_phrases[:5]:
             lines.append(f'• "{_clip(phrase, 220)}"')
 
-    lines += ["", "🚦 TRAFFIC LIGHT"]
+    lines += ["", "🚦 SEMÁFORO"]
     for item in response.traffic_light[:10]:
         lines.append(
-            f"{LIGHT.get(item.status, '⚪')} {item.factor}: {_clip(item.reason, 170)}"
+            f"{LIGHT.get(item.status, '⚪')} {_factor_label(item.factor)}: {_clip(item.reason, 170)}"
         )
 
     if response.alerts:
-        lines += ["", "⚠️ ALERTS"]
+        lines += ["", "⚠️ ALERTAS"]
         for alert in response.alerts[:6]:
             lines.append(f"- {_clip(alert, 180)}")
 
-    lines += ["", "🌦 WEATHER & TRAFFIC"]
+    lines += ["", "🌦 CLIMA Y TRÁFICO"]
     if response.weather.alerts:
         for alert in response.weather.alerts[:4]:
             lines.append(
-                f"- {alert.event} ({alert.severity or 'unknown'}) "
+                f"- {alert.event} ({alert.severity or 'desconocido'}) "
                 f"{_clip(alert.area, 90)}"
-                + (f" until {alert.expires}" if alert.expires else "")
+                + (f" hasta {alert.expires}" if alert.expires else "")
             )
     else:
-        lines.append("No active alerts found for the checked points.")
-    lines.append(f"Note: {_clip(response.weather.note, 220)}")
+        lines.append("No hay alertas activas en los puntos verificados.")
+    lines.append(f"Nota: {_clip(response.weather.note, 220)}")
     if response.weather.traffic_link:
-        lines.append(f"Live traffic: {response.weather.traffic_link}")
+        lines.append(f"Tráfico en vivo: {response.weather.traffic_link}")
 
     if response.risks:
-        lines += ["", "🧩 RISKS"]
+        lines += ["", "🧩 RIESGOS"]
         for risk in response.risks[:5]:
             lines.append(f"- {_clip(risk, 180)}")
 
-    lines += ["", "📊 DATA QUALITY"]
-    lines.append(
-        "Failed sources: " + (", ".join(quality.failed_sources) or "none")
-    )
+    lines += ["", "📊 CALIDAD DE DATOS"]
+    failed = ", ".join(SOURCE_LABELS.get(s, s) for s in quality.failed_sources) or "ninguna"
+    lines.append("Fuentes fallidas: " + failed)
     if quality.missing_data:
-        lines.append("Missing: " + _clip("; ".join(quality.missing_data), 300))
+        lines.append("Faltantes: " + _clip("; ".join(quality.missing_data), 300))
     if quality.approximations:
-        lines.append("Approximate: " + _clip("; ".join(quality.approximations), 300))
+        lines.append("Aproximados: " + _clip("; ".join(quality.approximations), 300))
     if quality.coverage_notes:
-        lines.append("Coverage: " + _clip("; ".join(quality.coverage_notes), 300))
+        lines.append("Cobertura: " + _clip("; ".join(quality.coverage_notes), 300))
 
-    lines += ["", f"✅ RECOMMENDATION: {response.recommendation.upper()}"]
+    lines += ["", f"✅ RECOMENDACIÓN: {RECOMMENDATION_LABELS.get(response.recommendation, response.recommendation.upper())}"]
     lines.append(_clip(response.summary, 600))
 
     return "\n".join(lines)
