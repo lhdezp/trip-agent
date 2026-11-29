@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 from app.config import get_settings
 from app.models import (
@@ -582,5 +583,12 @@ async def analyze_node(state: AnalysisState) -> dict:
 async def render_node(state: AnalysisState) -> dict:
     response = state["response"]
     if state.get("interface") == "telegram":
-        return {"output": render_text(response)}
+        current_location = state.get("current_location") or {}
+        return {
+            "output": render_text(
+                response,
+                now=datetime.now(timezone.utc),
+                current_text=current_location.get("text"),
+            )
+        }
     return {"output": response.model_dump(mode="json")}

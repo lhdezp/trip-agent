@@ -1,40 +1,32 @@
-from app.models import AnalysisResponse, LoadData, PriceLevel
+from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from app.config import get_settings
+from app.models import AnalysisResponse, GeocodedLocation, LoadData, PriceLevel, RouteSegment, Stop
 
 LIGHT = {"green": "🟢", "yellow": "🟡", "red": "🔴", "unknown": "⚪"}
 
-STATUS_LABELS = {
-    "green": "verde",
-    "yellow": "amarillo",
-    "red": "rojo",
+LEVEL_LABELS = {"green": "Óptima", "yellow": "Media", "red": "Mínima"}
+
+COVERAGE_LABELS = {
+    "state": "estado",
+    "padd": "PADD",
+    "national": "nacional",
+    "unavailable": "no disponible",
+}
+
+WEIGHT_LABELS = {
+    "light": "liviano",
+    "normal": "normal",
+    "heavy": "pesado",
     "unknown": "desconocido",
 }
 
-RECOMMENDATION_LABELS = {
-    "accept": "ACEPTAR",
-    "negotiate": "NEGOCIAR",
-    "reject": "RECHAZAR",
+TRANSIT_BASIS_LABELS = {
+    "road": "ruta",
+    "estimated": "estimado",
+    "unavailable": "n/d",
 }
-
-FACTORS_LABELS = {
-    "Miles": "Millas",
-    "Diesel price": "Precio de diésel",
-    "Fuel cost": "Costo de combustible",
-    "Tolls": "Peajes",
-    "Weight": "Peso",
-    "Weight class": "Categoría de peso",
-    "Transit time": "Tiempo de tránsito",
-    "Appointment": "Turno / cita",
-    "Market": "Mercado",
-    "Liftgate": "Liftgate",
-    "Pallet jack": "Pallet jack",
-    "Direct": "DIRECT",
-    "Team": "Equipo",
-    "Weather": "Clima",
-    "AI interpretation": "Interpretación IA",
-    "Equipment": "Equipo",
-    "Driver": "Chofer",
-}
-
 
 SOURCE_LABELS = {
     "input": "entrada",
@@ -46,6 +38,68 @@ SOURCE_LABELS = {
     "freight-data-watch": "Freight Data Watch (mercado)",
     "nws": "NWS (clima)",
 }
+
+# Primary IANA zone per US state. States that span several zones use their
+# dominant zone; the ETA is an estimate, so this is precise enough.
+STATE_ZONES = {
+    "CT": "America/New_York",
+    "DE": "America/New_York",
+    "DC": "America/New_York",
+    "FL": "America/New_York",
+    "GA": "America/New_York",
+    "IN": "America/Indiana/Indianapolis",
+    "KY": "America/New_York",
+    "ME": "America/New_York",
+    "MD": "America/New_York",
+    "MA": "America/New_York",
+    "MI": "America/Detroit",
+    "NH": "America/New_York",
+    "NJ": "America/New_York",
+    "NY": "America/New_York",
+    "NC": "America/New_York",
+    "OH": "America/New_York",
+    "PA": "America/New_York",
+    "RI": "America/New_York",
+    "SC": "America/New_York",
+    "VT": "America/New_York",
+    "VA": "America/New_York",
+    "WV": "America/New_York",
+    "AL": "America/Chicago",
+    "AR": "America/Chicago",
+    "IL": "America/Chicago",
+    "IA": "America/Chicago",
+    "KS": "America/Chicago",
+    "LA": "America/Chicago",
+    "MN": "America/Chicago",
+    "MS": "America/Chicago",
+    "MO": "America/Chicago",
+    "NE": "America/Chicago",
+    "ND": "America/Chicago",
+    "OK": "America/Chicago",
+    "SD": "America/Chicago",
+    "TN": "America/Chicago",
+    "TX": "America/Chicago",
+    "WI": "America/Chicago",
+    "AZ": "America/Phoenix",
+    "CO": "America/Denver",
+    "ID": "America/Boise",
+    "MT": "America/Denver",
+    "NM": "America/Denver",
+    "UT": "America/Denver",
+    "WY": "America/Denver",
+    "CA": "America/Los_Angeles",
+    "NV": "America/Los_Angeles",
+    "OR": "America/Los_Angeles",
+    "WA": "America/Los_Angeles",
+    "AK": "America/Anchorage",
+    "HI": "Pacific/Honolulu",
+}
+
+WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+# Share of the asking price the driver keeps as margin.
+PROFIT_SHARE = 0.30
 
 
 def _money(value: float | None) -> str:
@@ -61,6 +115,12 @@ def _num(value: float | None, unit: str = "") -> str:
     return f"{value:,.1f}{suffix}"
 
 
+def _miles(value: float | None) -> str:
+    if value is None:
+        return "n/d"
+    return f"{value:,.0f}"
+
+
 def _clip(value: str | None, limit: int = 160) -> str:
     if not value:
         return "n/d"
@@ -68,182 +128,227 @@ def _clip(value: str | None, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
 
-def _price_line(level: PriceLevel | None) -> str:
-    if level is None:
-        return "⚪ n/d"
-    return (
-        f"{LIGHT[level.label]} {_money(level.total_price)} "
-        f"({_money(level.rate_per_total_mile)}/mi total, "
-        f"{_money(level.rate_per_loaded_mile)}/mi cargado)"
+def _stop_place(stop: Stop | None) -> str:
+    if stop is None:
+        return "n/d"
+    place = ", ".join(part for part in (stop.city, stop.state) if part)
+    return place or stop.zip or "n/d"
+
+
+def _pickup_stop(load: LoadData) -> Stop | None:
+    return next((stop for stop in load.stops if stop.type == "pickup" and (stop.city or stop.zip)), None)
+
+
+def _delivery_stop(load: LoadData) -> Stop | None:
+    return next(
+        (stop for stop in reversed(load.stops) if stop.type == "delivery" and (stop.city or stop.zip)),
+        None,
     )
 
 
-def _stops(load: LoadData) -> list[str]:
-    lines: list[str] = []
-    type_labels = {"pickup": "Recogida", "delivery": "Entrega"}
-    for stop in load.stops:
-        place = ", ".join(part for part in (stop.city, stop.state, stop.zip) if part)
-        window = stop.window_text or " - ".join(
-            part for part in (stop.window_start, stop.window_end) if part
-        )
-        line = f"- {type_labels.get(stop.type, stop.type)}: {place or 'n/d'}"
-        if window:
-            line += f" | {window}"
-        if stop.notes:
-            line += f" | {_clip(stop.notes, 80)}"
-        lines.append(line)
-    return lines
+def _location_label(location: GeocodedLocation | None, fallback: str | None) -> str:
+    if location is not None:
+        place = ", ".join(part for part in (location.city, location.state) if part)
+        if place:
+            return place
+    if fallback:
+        return fallback
+    if location is not None and location.lat is not None and location.lon is not None:
+        return f"{location.lat:.4f}, {location.lon:.4f}"
+    return "n/d"
 
 
-def _factor_label(factor: str) -> str:
-    return FACTORS_LABELS.get(factor, factor)
+def _segment_hours(segment: RouteSegment | None, average_speed_mph: float) -> float | None:
+    if segment is None:
+        return None
+    if segment.duration_seconds:
+        return segment.duration_seconds / 3600
+    if segment.distance_miles:
+        return segment.distance_miles / average_speed_mph
+    return None
 
 
-def render_text(response: AnalysisResponse) -> str:
+def _zone_for_state(state: str | None) -> tzinfo:
+    key = STATE_ZONES.get((state or "").strip().upper())
+    if key:
+        try:
+            return ZoneInfo(key)
+        except ZoneInfoNotFoundError:
+            pass
+    return timezone.utc
+
+
+def _eta(now: datetime, hours: float | None, state: str | None) -> str:
+    if hours is None:
+        return "n/d"
+    local = (now + timedelta(hours=hours)).astimezone(_zone_for_state(state))
+    stamp = f"{WEEKDAYS[local.weekday()]} {local.day} {MONTHS[local.month - 1]}, {local:%H:%M}"
+    suffix = local.strftime("%Z")
+    return f"{stamp} {suffix}" if suffix else stamp
+
+
+def _price_line(label: str, level: PriceLevel | None) -> str:
+    if level is None or level.total_price is None:
+        return f"{LIGHT[label]} {LEVEL_LABELS[label]}: n/d"
+    parts = [_money(level.total_price)]
+    if level.rate_per_total_mile is not None:
+        parts.append(f"{_money(level.rate_per_total_mile)}/mi")
+    if level.rate_per_loaded_mile is not None:
+        parts.append(f"{_money(level.rate_per_loaded_mile)}/mi cargado")
+    parts.append(f"ganancia 30% {_money(round(level.total_price * PROFIT_SHARE, 2))}")
+    return f"{LIGHT[label]} {LEVEL_LABELS[label]}: " + " · ".join(parts)
+
+
+def _diesel_line(response: AnalysisResponse) -> str:
+    fuel = response.fuel
+    if fuel.used_price_per_gallon is None:
+        return "Diésel: n/d"
+    coverage = COVERAGE_LABELS.get(fuel.used_coverage, fuel.used_coverage)
+    period = f", semana del {fuel.used_period}" if fuel.used_period else ""
+    return (
+        f"Diésel {_money(fuel.used_price_per_gallon)}/gal ({coverage}{period}) · "
+        f"{_num(response.calculations.fuel_gallons, 'gal')} · "
+        f"{_money(response.calculations.fuel_cost)}"
+    )
+
+
+def _tolls_line(response: AnalysisResponse) -> str:
+    toll_present = response.calculations.toll_present
+    if toll_present is True:
+        return "Peajes: presente (monto no disponible)"
+    if toll_present is False:
+        return "Peajes: ninguno reportado"
+    return "Peajes: n/d"
+
+
+def _weight_line(response: AnalysisResponse) -> str:
     load = response.load
     calc = response.calculations
-    fuel = response.fuel
-    negotiation = response.negotiation
-    quality = response.data_quality
-
-    first = next((stop for stop in load.stops if stop.type == "pickup"), None)
-    last = next((stop for stop in reversed(load.stops) if stop.type == "delivery"), None)
-    route_label = (
-        f"{first.city or '?'}, {first.state or '?'} → "
-        f"{last.city or '?'}, {last.state or '?'}"
-        if first and last
-        else "Ruta n/d"
+    weight = f"{load.weight_lbs:,.0f} lb" if load.weight_lbs is not None else "n/d"
+    if calc.transit_hours is None:
+        transit = "n/d"
+    else:
+        basis = TRANSIT_BASIS_LABELS.get(calc.transit_hours_basis, calc.transit_hours_basis)
+        transit = f"{calc.transit_hours:.1f} h ({basis})"
+    return (
+        f"Peso {weight} ({WEIGHT_LABELS.get(calc.weight_class, calc.weight_class)}) · "
+        f"Tránsito cargado {transit}"
     )
 
-    lines: list[str] = ["🚚 ANÁLISIS DE CARGA", route_label]
+
+def _loaded_cost_line(response: AnalysisResponse) -> str:
+    calc = response.calculations
+    if calc.fuel_cost is None or not calc.loaded_miles:
+        return "Costo por milla cargada: n/d"
+    return f"Costo por milla cargada: {_money(calc.fuel_cost / calc.loaded_miles)}"
+
+
+def _full_route_link(response: AnalysisResponse) -> str | None:
+    points = [
+        (location.lat, location.lon)
+        for location in response.geocoding
+        if location.lat is not None and location.lon is not None
+    ]
+    if len(points) < 2:
+        return None
+    origin, destination = points[0], points[-1]
+    url = (
+        "https://www.google.com/maps/dir/?api=1"
+        f"&origin={origin[0]},{origin[1]}"
+        f"&destination={destination[0]},{destination[1]}"
+        "&travelmode=driving"
+    )
+    waypoints = points[1:-1]
+    if waypoints:
+        url += "&waypoints=" + "|".join(f"{lat},{lon}" for lat, lon in waypoints)
+    return url
+
+
+def render_text(
+    response: AnalysisResponse,
+    *,
+    now: datetime | None = None,
+    current_text: str | None = None,
+) -> str:
+    settings = get_settings()
+    now = now or datetime.now(timezone.utc)
+    load = response.load
+    calc = response.calculations
+    negotiation = response.negotiation
+
+    pickup = _pickup_stop(load)
+    delivery = _delivery_stop(load)
+    current = response.geocoding[0] if response.geocoding else None
+    origin = response.geocoding[1] if len(response.geocoding) > 1 else None
+
+    route_label = (
+        f"{_stop_place(pickup)} → {_stop_place(delivery)}" if pickup and delivery else "Ruta n/d"
+    )
+    lines: list[str] = [f"🚚 {route_label}"]
     if load.post_id or load.broker:
         lines.append(" · ".join(part for part in (load.post_id, load.broker) if part))
 
-    lines += ["", "📦 CARGA"]
-    lines.append(
-        f"Millas: cargado {_num(calc.loaded_miles)} | vacío {_num(calc.deadhead_miles)} "
-        f"| total {_num(calc.total_miles)}"
-    )
-    weight = (
-        f"{load.weight_lbs:,.0f} lb" if load.weight_lbs is not None else "n/d"
-    )
-    driver_labels = {"solo": "solo", "team": "equipo", "unknown": "desconocido"}
-    weight_labels = {"light": "liviano", "normal": "normal", "heavy": "pesado", "unknown": "desconocido"}
-    lines.append(
-        f"Equipo: {load.equipment_type or 'n/d'} | Chofer: {driver_labels.get(load.driver_type, load.driver_type)} "
-        f"| Peso: {weight} ({weight_labels.get(calc.weight_class, calc.weight_class)})"
-    )
-    if load.posted_rate is not None:
-        lines.append(
-            f"Oferta: {_money(load.posted_rate)} "
-            f"({_money(calc.posted_rpm_total)}/mi total, {_money(calc.posted_rpm_loaded)}/mi cargado)"
-        )
-    else:
-        lines.append("Oferta: n/d")
-    flags = []
-    if load.direct:
-        flags.append("DIRECT")
-    if load.liftgate:
-        flags.append("liftgate")
-    if load.pallet_jack:
-        flags.append("pallet jack")
-    if load.pickup_count or load.drop_count:
-        flags.append(f"{load.pickup_count or '?'} recogidas / {load.drop_count or '?'} entregas")
-    if flags:
-        lines.append("Requisitos: " + ", ".join(flags))
-    lines.extend(_stops(load))
-    if load.notes:
-        lines.append(f"Notas: {_clip(load.notes, 200)}")
+    deadhead = response.routes.deadhead
+    deadhead_hours = _segment_hours(deadhead, settings.average_speed_mph)
+    deadhead_time = f"~{deadhead_hours:.1f} h" if deadhead_hours is not None else "n/d"
+    eta_state = origin.state if origin and origin.state else (pickup.state if pickup else None)
+    lines += [
+        "",
+        "⏱ HASTA LA CARGA",
+        f"Actual: {_location_label(current, current_text)} → Recogida: {_stop_place(pickup)}",
+        f"Vacío: {_miles(deadhead.distance_miles)} mi · {deadhead_time}",
+        f"Llegada estimada: {_eta(now, deadhead_hours, eta_state)}",
+    ]
 
-    lines += ["", "⛽ COSTOS"]
-    coverage_labels = {
-        "state": "estado",
-        "padd": "PADD",
-        "national": "nacional",
-        "unavailable": "no disponible",
-    }
-    diesel = (
-        f"{_money(fuel.used_price_per_gallon)}/gal ({coverage_labels.get(fuel.used_coverage, fuel.used_coverage)}"
-        + (f", semana del {fuel.used_period}" if fuel.used_period else "")
-        + ")"
-        if fuel.used_price_per_gallon is not None
-        else "n/d"
-    )
-    lines.append(f"Diésel: {diesel}")
-    tolls = (
-        "presente (costo no provisto por el proveedor de mapas)"
-        if calc.toll_present
-        else "ninguno reportado" if calc.toll_present is False else "n/d"
-    )
-    lines.append(
-        f"Combustible: {_money(calc.fuel_cost)} ({_num(calc.fuel_gallons, 'gal')}) | Peajes: {tolls}"
-    )
-    lines.append(
-        f"Piso de costo: {_money(calc.cost_floor)} | Punto de equilibrio: {_money(calc.break_even_rpm_total)}/mi"
-    )
-    transit_basis = {"road": "ruta", "estimated": "estimado", "unavailable": "no disponible"}
-    lines.append(
-        f"Margen vs costo: {_money(calc.margin_vs_cost)} | Tránsito: {_num(calc.transit_hours, 'h')} "
-        f"({transit_basis.get(calc.transit_hours_basis, calc.transit_hours_basis)})"
-    )
+    lines += [
+        "",
+        "💵 PRECIOS POSIBLES",
+        f"Total: {_miles(calc.total_miles)} mi "
+        f"(cargado {_miles(calc.loaded_miles)} + vacío {_miles(calc.deadhead_miles)})",
+        _price_line("green", negotiation.green),
+        _price_line("yellow", negotiation.yellow),
+        _price_line("red", negotiation.red),
+    ]
 
-    basis_labels = {
-        "market-anchored": "anclado a mercado",
-        "cost-based heuristic": "heurística de costos",
-    }
-    lines += ["", f"💵 NEGOCIACIÓN ({basis_labels.get(negotiation.basis, negotiation.basis)})"]
-    lines.append(_price_line(negotiation.green))
-    lines.append(_price_line(negotiation.yellow))
-    lines.append(_price_line(negotiation.red))
-    lines.append(f"Pedir: {_money(negotiation.recommended_ask)}")
-    for reason in negotiation.rationale[:4]:
-        lines.append(f"- {_clip(reason, 180)}")
+    lines += [
+        "",
+        "📊 ANÁLISIS DE CARGA",
+        _diesel_line(response),
+        _tolls_line(response),
+        _weight_line(response),
+        _loaded_cost_line(response),
+    ]
+
+    lines += ["", "🗣 QUÉ DECIR AL BROKER"]
     if negotiation.broker_phrases:
-        lines.append("Frases para broker:")
-        for phrase in negotiation.broker_phrases[:5]:
-            lines.append(f'• "{_clip(phrase, 220)}"')
-
-    lines += ["", "🚦 SEMÁFORO"]
-    for item in response.traffic_light[:10]:
-        lines.append(
-            f"{LIGHT.get(item.status, '⚪')} {_factor_label(item.factor)}: {_clip(item.reason, 170)}"
-        )
-
-    if response.alerts:
-        lines += ["", "⚠️ ALERTAS"]
-        for alert in response.alerts[:6]:
-            lines.append(f"- {_clip(alert, 180)}")
+        lines += [f'• "{_clip(phrase, 220)}"' for phrase in negotiation.broker_phrases[:5]]
+    else:
+        lines.append("Sin frases disponibles.")
 
     lines += ["", "🌦 CLIMA Y TRÁFICO"]
-    if response.weather.alerts:
-        for alert in response.weather.alerts[:4]:
-            lines.append(
-                f"- {alert.event} ({alert.severity or 'desconocido'}) "
-                f"{_clip(alert.area, 90)}"
-                + (f" hasta {alert.expires}" if alert.expires else "")
-            )
+    weather_alerts = response.weather.alerts[:4]
+    if weather_alerts:
+        for alert in weather_alerts:
+            line = f"• {alert.event} ({alert.severity or 'n/d'})"
+            if alert.area:
+                line += f" — {_clip(alert.area, 90)}"
+            if alert.expires:
+                line += f", hasta {alert.expires}"
+            lines.append(line)
     else:
-        lines.append("No hay alertas activas en los puntos verificados.")
-    lines.append(f"Nota: {_clip(response.weather.note, 220)}")
-    if response.weather.traffic_link:
-        lines.append(f"Tráfico en vivo: {response.weather.traffic_link}")
+        lines.append("Sin alertas activas en la ruta.")
+    if response.weather.note:
+        lines.append(f"Nota: {_clip(response.weather.note, 220)}")
+    if response.routes.traffic_link:
+        lines.append(f"Tráfico en vivo: {response.routes.traffic_link}")
+    full_route_link = _full_route_link(response)
+    if full_route_link:
+        lines.append(f"Ruta completa: {full_route_link}")
 
-    if response.risks:
-        lines += ["", "🧩 RIESGOS"]
-        for risk in response.risks[:5]:
-            lines.append(f"- {_clip(risk, 180)}")
-
-    lines += ["", "📊 CALIDAD DE DATOS"]
-    failed = ", ".join(SOURCE_LABELS.get(s, s) for s in quality.failed_sources) or "ninguna"
-    lines.append("Fuentes fallidas: " + failed)
-    if quality.missing_data:
-        lines.append("Faltantes: " + _clip("; ".join(quality.missing_data), 300))
-    if quality.approximations:
-        lines.append("Aproximados: " + _clip("; ".join(quality.approximations), 300))
-    if quality.coverage_notes:
-        lines.append("Cobertura: " + _clip("; ".join(quality.coverage_notes), 300))
-
-    lines += ["", f"✅ RECOMENDACIÓN: {RECOMMENDATION_LABELS.get(response.recommendation, response.recommendation.upper())}"]
-    lines.append(_clip(response.summary, 600))
+    if response.data_quality.failed_sources:
+        failed = ", ".join(
+            SOURCE_LABELS.get(source, source) for source in response.data_quality.failed_sources
+        )
+        lines += ["", f"⚠️ Sin datos de: {failed}"]
 
     return "\n".join(lines)
