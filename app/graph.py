@@ -58,6 +58,8 @@ async def run_analysis(
     image_mime_types: list[str],
     mpg: float,
     current_location: LocationInput,
+    price_multipliers: tuple[float, float, float] | None = None,
+    fixed_cost_per_mile: float | None = None,
 ) -> AnalysisState:
     initial: AnalysisState = {
         "interface": interface,
@@ -68,6 +70,10 @@ async def run_analysis(
         "issues": [],
         "error": None,
     }
+    if price_multipliers is not None:
+        initial["price_multipliers"] = price_multipliers
+    if fixed_cost_per_mile is not None:
+        initial["fixed_cost_per_mile"] = fixed_cost_per_mile
     logger.info(
         "run_analysis: interface=%s images=%d mpg=%g location=%s",
         interface,

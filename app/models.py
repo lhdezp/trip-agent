@@ -252,6 +252,8 @@ class AnalysisState(TypedDict, total=False):
     images: list[bytes]
     image_mime_types: list[str]
     mpg: float
+    price_multipliers: tuple[float, float, float]
+    fixed_cost_per_mile: float
     current_location: dict
     load: LoadData
     current: GeocodedLocation

@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.config import get_settings
 from app.models import AnalysisResponse, GeocodedLocation, LoadData, PriceLevel, RouteSegment, Stop
+from app.tools.calc import cost_based_levels
 
 LIGHT = {"green": "🟢", "yellow": "🟡", "red": "🔴", "unknown": "⚪"}
 
@@ -199,6 +200,41 @@ def _price_line(label: str, level: PriceLevel | None) -> str:
     return f"{LIGHT[label]} {LEVEL_LABELS[label]}: " + " · ".join(parts)
 
 
+def _ratios_label(multipliers: tuple[float, float, float]) -> str:
+    return " / ".join(f"{value:.2f}" for value in multipliers)
+
+
+def _average_levels(
+    levels: list[PriceLevel],
+    others: list[PriceLevel],
+    total_miles: float | None,
+    loaded_miles: float | None,
+) -> list[PriceLevel]:
+    """Average both price sets per level and rebuild the rates from the total."""
+    by_label = {level.label: level for level in others}
+    averaged: list[PriceLevel] = []
+    for level in levels:
+        other = by_label.get(level.label)
+        totals = [
+            value
+            for value in (level.total_price, other.total_price if other else None)
+            if value is not None
+        ]
+        if not totals:
+            averaged.append(level)
+            continue
+        total = round(sum(totals) / len(totals), 2)
+        averaged.append(
+            PriceLevel(
+                label=level.label,
+                total_price=total,
+                rate_per_total_mile=round(total / total_miles, 2) if total_miles else None,
+                rate_per_loaded_mile=round(total / loaded_miles, 2) if loaded_miles else None,
+            )
+        )
+    return averaged
+
+
 def _diesel_line(response: AnalysisResponse) -> str:
     fuel = response.fuel
     if fuel.used_price_per_gallon is None:
@@ -238,9 +274,9 @@ def _weight_line(response: AnalysisResponse) -> str:
 
 def _loaded_cost_line(response: AnalysisResponse) -> str:
     calc = response.calculations
-    if calc.fuel_cost is None or not calc.loaded_miles:
+    if calc.cost_floor is None or not calc.loaded_miles:
         return "Costo por milla cargada: n/d"
-    return f"Costo por milla cargada: {_money(calc.fuel_cost / calc.loaded_miles)}"
+    return f"Costo por milla cargada: {_money(calc.cost_floor / calc.loaded_miles)}"
 
 
 def _full_route_link(response: AnalysisResponse) -> str | None:
@@ -269,6 +305,7 @@ def render_text(
     *,
     now: datetime | None = None,
     current_text: str | None = None,
+    price_multipliers: tuple[float, float, float] | None = None,
 ) -> str:
     settings = get_settings()
     now = now or datetime.now(timezone.utc)
@@ -300,15 +337,50 @@ def render_text(
         f"Llegada estimada: {_eta(now, deadhead_hours, eta_state)}",
     ]
 
-    lines += [
-        "",
-        "💵 PRECIOS POSIBLES",
+    multipliers = price_multipliers or (
+        settings.green_multiplier,
+        settings.yellow_multiplier,
+        settings.red_multiplier,
+    )
+    total_line = (
         f"Total: {_miles(calc.total_miles)} mi "
-        f"(cargado {_miles(calc.loaded_miles)} + vacío {_miles(calc.deadhead_miles)})",
-        _price_line("green", negotiation.green),
-        _price_line("yellow", negotiation.yellow),
-        _price_line("red", negotiation.red),
-    ]
+        f"(cargado {_miles(calc.loaded_miles)} + vacío {_miles(calc.deadhead_miles)})"
+    )
+    if negotiation.basis == "market-anchored":
+        market_levels = [
+            level
+            for level in (negotiation.green, negotiation.yellow, negotiation.red)
+            if level is not None
+        ]
+        ratio_levels = cost_based_levels(
+            calc.cost_floor,
+            calc.total_miles,
+            calc.loaded_miles,
+            multipliers,
+        )
+        if market_levels and ratio_levels:
+            # Both sets are computed, but the message shows their average per level.
+            levels = _average_levels(
+                market_levels, ratio_levels, calc.total_miles, calc.loaded_miles
+            )
+            header = f"💵 PRECIOS POSIBLES (promedio mercado + ratios {_ratios_label(multipliers)})"
+        else:
+            levels = market_levels
+            header = "💵 PRECIOS POSIBLES (mercado)"
+        lines += ["", header, total_line]
+        if levels:
+            lines += [_price_line(level.label, level) for level in levels]
+        else:
+            lines += [_price_line(label, None) for label in ("green", "yellow", "red")]
+    else:
+        lines += [
+            "",
+            f"💵 PRECIOS POSIBLES (tus ratios: {_ratios_label(multipliers)})",
+            total_line,
+            _price_line("green", negotiation.green),
+            _price_line("yellow", negotiation.yellow),
+            _price_line("red", negotiation.red),
+        ]
 
     lines += [
         "",

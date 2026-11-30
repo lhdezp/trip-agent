@@ -397,6 +397,8 @@ async def calculate_node(state: AnalysisState) -> dict:
         state["mpg"],
         settings,
         market_rate_per_mile=state["market"].reference_rate_per_mile,
+        price_multipliers=state.get("price_multipliers"),
+        fixed_cost_per_mile=state.get("fixed_cost_per_mile"),
     )
     return {"calculations": calculations}
 
@@ -589,6 +591,7 @@ async def render_node(state: AnalysisState) -> dict:
                 response,
                 now=datetime.now(timezone.utc),
                 current_text=current_location.get("text"),
+                price_multipliers=state.get("price_multipliers"),
             )
         }
     return {"output": response.model_dump(mode="json")}

@@ -24,6 +24,7 @@ env/
 *.sqlite
 *.sqlite3
 *.log
+data/
 
 # Log directory (created by app/logging_setup.py)
 logs/

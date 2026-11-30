@@ -40,13 +40,20 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_allowed_users: str = ""
 
+    # Telegram session state (MPG per chat, global price ratios).
+    state_path: str = "data/telegram_state.json"
+
     # Negotiation heuristics. These are project rules, not provider data.
-    green_multiplier: float = 1.35
-    yellow_multiplier: float = 1.20
-    red_multiplier: float = 1.05
+    green_multiplier: float = 2.50
+    yellow_multiplier: float = 2.25
+    red_multiplier: float = 2.10
     market_green_multiplier: float = 1.00
     market_yellow_multiplier: float = 0.92
     market_red_multiplier: float = 1.15
+
+    # Fixed operating cost per mile (driver, maintenance, insurance, truck).
+    # Added to the diesel cost to build the cost floor. Zero keeps the old behavior.
+    fixed_cost_per_mile: float = 0.0
 
     # Declared operating assumptions, only used when a provider value is missing.
     average_speed_mph: float = 55.0

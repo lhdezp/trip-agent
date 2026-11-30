@@ -9,6 +9,7 @@ from app.tools._http import ProviderError, request_json
 logger = logging.getLogger("trip_agent.geoapify")
 
 GEOCODE_URL = "https://api.geoapify.com/v1/geocode/search"
+REVERSE_URL = "https://api.geoapify.com/v1/geocode/reverse"
 ROUTING_URL = "https://api.geoapify.com/v1/routing"
 EARTH_RADIUS_MILES = 3958.7613
 
@@ -86,14 +87,61 @@ async def geocode_text(text: str, settings: Settings, label: str) -> GeocodedLoc
     )
 
 
+async def reverse_geocode(location: GeocodedLocation, settings: Settings) -> GeocodedLocation:
+    """Fill city/state/postcode for a coordinate shared by the user.
+
+    Best effort: on any provider problem the original location is returned, so
+    the analysis still runs with the coordinates the user sent.
+    """
+    if location.lat is None or location.lon is None or not settings.geoapify_api_key:
+        return location
+
+    params = {
+        "lat": location.lat,
+        "lon": location.lon,
+        "limit": 1,
+        "format": "json",
+        "apiKey": settings.geoapify_api_key,
+    }
+    try:
+        payload = await request_json(
+            "GET",
+            REVERSE_URL,
+            params=params,
+            timeout=settings.http_timeout_seconds,
+        )
+    except ProviderError as exc:
+        logger.warning("Geoapify reverse geocode failed: %s", exc)
+        return location
+
+    results = payload.get("results") or []
+    if not results:
+        logger.warning(
+            "Geoapify reverse geocode returned no results for %s,%s",
+            location.lat,
+            location.lon,
+        )
+        return location
+
+    item = results[0]
+    return location.model_copy(
+        update={
+            "city": item.get("city") or location.city,
+            "state": item.get("state_code") or item.get("state") or location.state,
+            "postcode": item.get("postcode") or location.postcode,
+        }
+    )
+
+
 async def geocode_input(location: LocationInput, settings: Settings, label: str) -> GeocodedLocation:
     if location.lat is not None and location.lon is not None:
-        return GeocodedLocation(
+        provided = GeocodedLocation(
             label=label,
             lat=location.lat,
             lon=location.lon,
             source="provided",
         )
+        return await reverse_geocode(provided, settings)
     if not location.text:
         return GeocodedLocation(
             label=label,

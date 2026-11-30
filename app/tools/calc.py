@@ -40,29 +40,14 @@ def _distance_basis(deadhead: RouteSegment, loaded: RouteSegment) -> str:
     return "mixed"
 
 
-def _price_levels(
-    cost_floor: float | None,
-    total_miles: float | None,
+def _build_levels(
+    green_rpm: float,
+    yellow_rpm: float,
+    red_rpm: float,
+    break_even: float,
+    total_miles: float,
     loaded_miles: float | None,
-    market_rate: float | None,
-    settings: Settings,
-) -> tuple[list[PriceLevel], float | None]:
-    if cost_floor is None or not total_miles:
-        return [], None
-
-    break_even = cost_floor / total_miles
-    if market_rate:
-        green_rpm = max(
-            break_even * settings.green_multiplier,
-            market_rate * settings.market_green_multiplier,
-        )
-        yellow_rpm = market_rate * settings.market_yellow_multiplier
-        red_rpm = break_even * settings.market_red_multiplier
-    else:
-        green_rpm = break_even * settings.green_multiplier
-        yellow_rpm = break_even * settings.yellow_multiplier
-        red_rpm = break_even * settings.red_multiplier
-
+) -> list[PriceLevel]:
     # Keep the three levels ordered and never below the calculated cost floor.
     red_rpm = max(red_rpm, break_even)
     yellow_rpm = max(yellow_rpm, red_rpm)
@@ -80,6 +65,51 @@ def _price_levels(
                 rate_per_loaded_mile=loaded_rpm,
             )
         )
+    return levels
+
+
+def cost_based_levels(
+    cost_floor: float | None,
+    total_miles: float | None,
+    loaded_miles: float | None,
+    multipliers: tuple[float, float, float],
+) -> list[PriceLevel]:
+    """Price levels as cost x multiplier, for the configured ratios."""
+    if cost_floor is None or not total_miles:
+        return []
+    break_even = cost_floor / total_miles
+    green_rpm, yellow_rpm, red_rpm = (break_even * value for value in multipliers)
+    return _build_levels(green_rpm, yellow_rpm, red_rpm, break_even, total_miles, loaded_miles)
+
+
+def _price_levels(
+    cost_floor: float | None,
+    total_miles: float | None,
+    loaded_miles: float | None,
+    market_rate: float | None,
+    settings: Settings,
+    multipliers: tuple[float, float, float] | None = None,
+) -> tuple[list[PriceLevel], float | None]:
+    if cost_floor is None or not total_miles:
+        return [], None
+
+    break_even = cost_floor / total_miles
+    if market_rate:
+        green_rpm = max(
+            break_even * settings.green_multiplier,
+            market_rate * settings.market_green_multiplier,
+        )
+        yellow_rpm = market_rate * settings.market_yellow_multiplier
+        red_rpm = break_even * settings.market_red_multiplier
+    else:
+        values = multipliers or (
+            settings.green_multiplier,
+            settings.yellow_multiplier,
+            settings.red_multiplier,
+        )
+        green_rpm, yellow_rpm, red_rpm = (break_even * value for value in values)
+
+    levels = _build_levels(green_rpm, yellow_rpm, red_rpm, break_even, total_miles, loaded_miles)
     return levels, levels[1].total_price
 
 
@@ -109,11 +139,18 @@ def build_calculations(
     mpg: float,
     settings: Settings,
     market_rate_per_mile: float | None = None,
+    price_multipliers: tuple[float, float, float] | None = None,
+    fixed_cost_per_mile: float | None = None,
     now: datetime | None = None,
 ) -> Calculations:
     now = now or datetime.now(timezone.utc)
     unavailable: list[str] = []
     assumptions: list[str] = []
+
+    fixed_cost = (
+        settings.fixed_cost_per_mile if fixed_cost_per_mile is None else fixed_cost_per_mile
+    )
+    fixed_cost = max(fixed_cost, 0.0)
 
     deadhead_miles = routes.deadhead.distance_miles
     loaded_miles = routes.loaded.distance_miles
@@ -153,6 +190,11 @@ def build_calculations(
         )
 
     cost_floor = fuel_cost
+    if cost_floor is not None and total_miles and fixed_cost:
+        cost_floor = round(cost_floor + fixed_cost * total_miles, 2)
+        assumptions.append(
+            f"El piso de costo incluye {fixed_cost:g} USD/mi de costo operativo fijo."
+        )
     if cost_floor is not None and toll_present:
         assumptions.append("El costo de peajes queda excluido del piso de costo.")
 
@@ -178,6 +220,7 @@ def build_calculations(
         loaded_miles,
         market_rate_per_mile,
         settings,
+        multipliers=price_multipliers,
     )
 
     appointment_status = "unknown"
