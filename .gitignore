@@ -29,6 +29,9 @@ data/
 # Log directory (created by app/logging_setup.py)
 logs/
 
+# CA ownership proofs (ZeroSSL), created on the VPS and deleted after issuance
+acme/
+
 # Tooling caches
 .pytest_cache/
 .mypy_cache/

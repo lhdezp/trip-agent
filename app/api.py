@@ -26,6 +26,8 @@ logger = logging.getLogger("trip_agent.api")
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 STATIC_DIR = BASE_DIR / "static"
+# CA ownership proofs (ZeroSSL), created on the VPS and deleted after issuance.
+ACME_PROOF_DIR = BASE_DIR.parent / "acme"
 
 app = FastAPI(title="Truck Load Analyzer", version="0.1.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -46,6 +48,21 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
+
+
+@app.get("/.well-known/pki-validation/{proof_name}", include_in_schema=False, response_model=None)
+async def pki_validation_proof(proof_name: str) -> FileResponse | JSONResponse:
+    """Serve a CA ownership proof file from the gitignored ``acme/`` directory.
+
+    ZeroSSL validates IP certificates over plain HTTP (no DNS TXT is possible),
+    so the proof file is created on the VPS, validated, and deleted again.
+    """
+    if not proof_name or ".." in proof_name:
+        return JSONResponse(status_code=404, content={})
+    proof_file = ACME_PROOF_DIR / ".well-known" / "pki-validation" / proof_name
+    if not proof_file.is_file() or proof_file.name != proof_name:
+        return JSONResponse(status_code=404, content={})
+    return FileResponse(proof_file, media_type="text/plain")
 
 
 class AnalyzeRequest(BaseModel):
