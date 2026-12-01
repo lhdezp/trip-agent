@@ -31,7 +31,8 @@ Required environment variables are read from `.env`:
 | `FREIGHT_DATAWATCH_API_KEY` | Market data (optional, degrades gracefully) |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot |
 | `TELEGRAM_ALLOWED_USERS` | Optional comma-separated user IDs |
-| `API_SECRET` | Optional bearer token for the REST API |
+| `API_SECRET` | Bearer token for the REST API and password for the web UI. Empty disables auth. |
+| `ALLOWED_ORIGINS` | Comma-separated origins allowed to call the API cross-site (standalone UI). Empty disables CORS. |
 
 ## Run
 
@@ -39,6 +40,40 @@ Required environment variables are read from `.env`:
 python main.py api        # REST on http://localhost:8000
 python main.py telegram   # Telegram long polling
 ```
+
+## Web UI
+
+Open `http://localhost:8000/`. The page is served by the same FastAPI app and does
+not need a build step.
+
+1. Enter `API_SECRET` on the login page.
+2. Upload a load board screenshot (PNG, JPEG or WebP, up to 10 MB).
+3. Enter the truck MPG.
+4. Share the browser location or type a city and state manually.
+5. Run the analysis and review the structured report.
+
+The login sets a signed `HttpOnly` cookie valid for 7 days. It is stateless: the
+server signs the expiry with a key derived from `API_SECRET`, so changing the secret
+invalidates every session. Five failed attempts per IP within five minutes are
+rejected. The limiter is in memory, so it is per process and resets on restart.
+
+Geolocation requires HTTPS (or `localhost`). Use the manual city/state field when the
+page is served over plain HTTP. Behind a reverse proxy, forward the original scheme
+(`X-Forwarded-Proto`) and trust forwarded headers so the cookie is marked `Secure` on
+HTTPS deployments.
+
+`GET /health`, `GET /info` and `GET /docs` are public. `POST /analyze` accepts the
+session cookie in addition to `Authorization: Bearer` and `X-API-Key`, so existing
+API clients keep working unchanged. If `API_SECRET` is empty, authentication is
+disabled and the UI opens directly.
+
+## Standalone UI (Vercel)
+
+The `trip-agent-page` repository is a standalone copy of this UI, built as plain
+HTML/CSS/JS for any static host. Because it runs on a different origin, the API
+must allow it via `ALLOWED_ORIGINS` (CORS). It authenticates by sending
+`API_SECRET` as `Authorization: Bearer` — no cookies are involved. Both UIs work
+side by side.
 
 ## REST API
 
@@ -55,7 +90,8 @@ python main.py telegram   # Telegram long polling
 `location` also accepts `{"lat": 32.77, "lon": -96.79}`. Alternatively send a raw
 `image/*` body with `?mpg=6.5&location=Dallas,TX` query parameters.
 
-`GET /health` reports which providers are configured.
+`GET /health` reports which providers are configured. `GET /info` lists the available
+endpoints and the UI/login paths.
 
 ## Telegram
 

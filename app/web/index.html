@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'none'">
+  <title>Truck Load Analyzer</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+
+  <header class="site-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">🚚</span>
+      <div class="brand-copy">
+        <p class="brand-kicker">Truck Load Analyzer</p>
+        <h1>Analizá una oferta de carga</h1>
+      </div>
+    </div>
+    <form class="logout-form" method="post" action="/auth/logout">
+      <button type="submit" class="button button-ghost">Salir</button>
+    </form>
+  </header>
+
+  <main id="main" class="layout">
+    <section class="panel form-panel" aria-labelledby="form-title">
+      <div class="panel-heading">
+        <h2 id="form-title">Datos del análisis</h2>
+        <p>Subí una captura de la oferta, completá tu MPG y tu ubicación actual.</p>
+      </div>
+
+      <noscript>
+        <p class="alert alert-error">Necesitás JavaScript para usar esta página.</p>
+      </noscript>
+
+      <form id="analyze-form" class="analyze-form" novalidate>
+        <div class="field">
+          <label class="label" for="image-input">Captura de la oferta</label>
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Subir captura de la oferta" aria-describedby="image-help">
+            <input id="image-input" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" tabindex="-1">
+            <div id="dropzone-empty" class="dropzone-empty">
+              <span class="dropzone-icon" aria-hidden="true">🖼️</span>
+              <strong>Arrastrá una imagen acá</strong>
+              <span>o hacé clic para elegirla</span>
+              <span class="hint">También podés pegarla con Ctrl+V</span>
+            </div>
+            <div id="image-preview" class="image-preview" hidden>
+              <img id="preview-img" alt="Vista previa de la captura seleccionada">
+              <button id="remove-image" class="button button-small button-ghost" type="button">Quitar</button>
+            </div>
+          </div>
+          <p id="image-help" class="hint">PNG, JPEG o WebP. Máximo 10 MB.</p>
+        </div>
+
+        <div class="field">
+          <label class="label" for="mpg-input">MPG del camión</label>
+          <input id="mpg-input" class="input" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej. 6.5" aria-describedby="mpg-help">
+          <p id="mpg-help" class="hint">Millas por galón. Acepta coma o punto.</p>
+        </div>
+
+        <fieldset class="field location-field">
+          <legend class="label">Ubicación actual</legend>
+          <div class="location-actions">
+            <button id="geolocate-button" class="button button-secondary" type="button">
+              <span aria-hidden="true">📍</span> Usar mi ubicación
+            </button>
+            <span id="location-status" class="hint" role="status" aria-live="polite">Sin ubicación.</span>
+          </div>
+          <div id="gps-card" class="gps-card" hidden>
+            <div>
+              <strong>Ubicación GPS capturada</strong>
+              <p id="gps-detail" class="hint"></p>
+            </div>
+            <button id="clear-location" class="button button-small button-ghost" type="button">Cambiar</button>
+          </div>
+          <div id="manual-location" class="manual-location">
+            <label class="label label-small" for="location-input">O escribí ciudad y estado</label>
+            <input id="location-input" class="input" type="text" autocomplete="off" placeholder="Ej. Dallas, TX" aria-describedby="location-help">
+            <p id="location-help" class="hint">Se usa si no compartís el GPS. La geolocalización requiere HTTPS o localhost.</p>
+          </div>
+        </fieldset>
+
+        <div id="form-error" class="alert alert-error" role="alert" tabindex="-1" hidden></div>
+
+        <button id="submit-button" class="button button-primary button-block" type="submit">
+          <span id="submit-label">Analizar carga</span>
+          <span id="submit-spinner" class="spinner" hidden aria-hidden="true"></span>
+        </button>
+        <p class="hint hint-center">El análisis puede tardar hasta un minuto.</p>
+      </form>
+    </section>
+
+    <div class="results-column">
+      <p id="results-status" class="visually-hidden" role="status" aria-live="polite"></p>
+
+      <section id="results" class="results" tabindex="-1" hidden></section>
+
+      <section id="empty-state" class="panel empty-state">
+        <span class="empty-icon" aria-hidden="true">📋</span>
+        <h2>Tu análisis va a aparecer acá</h2>
+        <p>Subí una captura de la oferta de carga, indicá el MPG de tu camión y tu ubicación actual.</p>
+        <ul class="empty-list">
+          <li>Datos de la carga y la ruta</li>
+          <li>Precios sugeridos para negociar</li>
+          <li>Costos, clima, mercado y calidad de los datos</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>La captura y tu ubicación se envían a los proveedores de análisis. Las capturas no se guardan en este servidor.</p>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

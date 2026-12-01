@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     api_secret: str = ""
     telegram_bot_token: str = ""
     telegram_allowed_users: str = ""
+    # Comma-separated list of origins allowed to call the API cross-site
+    # (e.g. the static UI hosted on Vercel). Empty disables CORS.
+    allowed_origins: str = ""
 
     # Telegram session state (MPG per chat, global price ratios).
     state_path: str = "data/telegram_state.json"

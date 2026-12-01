@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'none'">
+  <title>Ingresar · Truck Load Analyzer</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/login.js"></script>
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="brand brand-login">
+        <span class="brand-mark" aria-hidden="true">🚚</span>
+        <div class="brand-copy">
+          <p class="brand-kicker">Truck Load Analyzer</p>
+          <h1 id="login-title">Ingresá al analizador</h1>
+        </div>
+      </div>
+
+      <p class="login-lead">Usá la clave de acceso configurada en el servidor.</p>
+
+      <form id="login-form" class="login-form" method="post" action="/auth/login">
+        <label class="label" for="secret">Clave de acceso</label>
+        <div class="password-field">
+          <input id="secret" class="input" type="password" name="secret" required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="login-help">
+          <button id="toggle-secret" class="button button-small button-ghost" type="button" aria-pressed="false">Mostrar</button>
+        </div>
+        <div id="login-error" class="alert alert-error" role="alert" hidden></div>
+        <button type="submit" class="button button-primary button-block">Entrar</button>
+      </form>
+
+      <p id="login-help" class="hint hint-center">La sesión dura 7 días. Si no conocés la clave, pedísela a quien administra el servidor.</p>
+    </section>
+  </main>
+</body>
+</html>

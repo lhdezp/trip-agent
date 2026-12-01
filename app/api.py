@@ -1,18 +1,51 @@
 import base64
 import binascii
 import logging
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
+from app.auth import (
+    LOGIN_THROTTLE,
+    SESSION_COOKIE_NAME,
+    SESSION_MAX_AGE_SECONDS,
+    issue_session_token,
+    secret_matches,
+    session_token_is_valid,
+)
 from app.config import get_settings
 from app.graph import run_analysis
 from app.models import LocationInput
 
 logger = logging.getLogger("trip_agent.api")
 
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
+STATIC_DIR = BASE_DIR / "static"
+
 app = FastAPI(title="Truck Load Analyzer", version="0.1.0")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def _cors_origins() -> list[str]:
+    raw = get_settings().allowed_origins
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+# Cross-site access for the standalone UI (Vercel). The page sends the API
+# secret as "Authorization: Bearer", so no cookies are involved and
+# allow_credentials stays off. With an empty ALLOWED_ORIGINS no CORS
+# headers are emitted and the API behaves exactly as before.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+)
 
 
 class AnalyzeRequest(BaseModel):
@@ -22,15 +55,31 @@ class AnalyzeRequest(BaseModel):
     location: LocationInput | str
 
 
-def _authorize(request: Request) -> None:
-    secret = get_settings().api_secret
-    if not secret:
-        return
+def _cookie_secure(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _is_authorized(request: Request, secret: str) -> bool:
     header = request.headers.get("authorization", "")
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
     if not token:
         token = request.headers.get("x-api-key", "")
-    if token != secret:
+    if token and secret_matches(token, secret):
+        return True
+    return session_token_is_valid(
+        request.cookies.get(SESSION_COOKIE_NAME), secret
+    )
+
+
+def _authorize(request: Request) -> None:
+    secret = get_settings().api_secret
+    if not secret:
+        return
+    if not _is_authorized(request, secret):
         raise HTTPException(status_code=401, detail="Invalid or missing API credentials.")
 
 
@@ -62,14 +111,76 @@ def _as_location(value: LocationInput | str | None) -> LocationInput:
     return value
 
 
-@app.get("/")
-async def root() -> dict:
+@app.get("/", include_in_schema=False, response_model=None)
+async def index(request: Request) -> FileResponse | RedirectResponse:
+    settings = get_settings()
+    if settings.api_secret and not session_token_is_valid(
+        request.cookies.get(SESSION_COOKIE_NAME), settings.api_secret
+    ):
+        return RedirectResponse(url="/login", status_code=303)
+    return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/login", include_in_schema=False, response_model=None)
+async def login_page(request: Request) -> FileResponse | RedirectResponse:
+    settings = get_settings()
+    if not settings.api_secret:
+        return RedirectResponse(url="/", status_code=303)
+    if session_token_is_valid(
+        request.cookies.get(SESSION_COOKIE_NAME), settings.api_secret
+    ):
+        return RedirectResponse(url="/", status_code=303)
+    return FileResponse(WEB_DIR / "login.html", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/auth/login", include_in_schema=False, response_model=None)
+async def login(request: Request, secret: str = Form(...)) -> RedirectResponse:
+    settings = get_settings()
+    if not settings.api_secret:
+        return RedirectResponse(url="/", status_code=303)
+
+    client = _client_key(request)
+    if LOGIN_THROTTLE.is_blocked(client):
+        return RedirectResponse(url="/login?error=rate", status_code=303)
+
+    if not secret_matches(secret, settings.api_secret):
+        LOGIN_THROTTLE.record_failure(client)
+        return RedirectResponse(url="/login?error=invalid", status_code=303)
+
+    LOGIN_THROTTLE.reset(client)
+    response = RedirectResponse(url="/", status_code=303)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=issue_session_token(settings.api_secret),
+        max_age=SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=_cookie_secure(request),
+        path="/",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.post("/auth/logout", include_in_schema=False, response_model=None)
+async def logout() -> RedirectResponse:
+    response = RedirectResponse(url="/login", status_code=303)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/info")
+async def info() -> dict:
     return {
         "name": "Truck Load Analyzer",
+        "ui": "/",
+        "login": "/login",
         "endpoints": {
             "POST /analyze": "JSON body with images_base64, mpg and location",
             "POST /analyze (image/*)": "Raw image body with ?mpg= and ?location= query params",
             "GET /health": "Provider configuration status",
+            "GET /info": "This endpoint index",
         },
     }
 
