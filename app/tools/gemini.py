@@ -43,10 +43,8 @@ Reglas duras:
 - Los niveles de precio verde, amarillo y rojo ya fueron computados. No propongas precios distintos.
 - Si falta información, decilo y usá el estado "unknown" para ese factor.
 - Un factor debe ser "unknown" cuando no hay datos suficientes para evaluarlo.
-- Respondec en español. Las frases para el broker deben ser frases naturales en español
+- Responde en español. Las frases para el broker deben ser frases naturales en español
   que el chofer pueda enviar tal cual.
-- Usá voseo rioplatense solo en las frases para el broker y en el resumen; el resto del
-  JSON usa términos neutros.
 """
 
 
