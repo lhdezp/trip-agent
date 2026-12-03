@@ -22,6 +22,8 @@ Rules:
   If only free text is readable, leave the ISO fields null and copy the raw text into window_text.
 - Numeric fields must contain numbers only (loaded_miles, deadhead_miles, total_miles, weight_lbs,
   pieces, posted_rate, pickup_count, drop_count).
+- pickup_count and drop_count must be the total number of stops of each type shown, including
+  every extra stop. One pickup plus one delivery is the baseline; anything beyond that is an extra stop.
 - posted_rate is the total payout in USD for the load. If only a per-mile rate is shown, leave
   posted_rate null and copy the raw text into notes.
 - driver_type must be "solo", "team" or "unknown".
@@ -101,16 +103,18 @@ async def draft_analysis(payload: dict, settings: Settings) -> AnalysisDraft:
             + "\n\nInstrucciones:\n"
             "- traffic_light debe evaluar cada factor con los datos disponibles: millas cargadas y en vacío, "
             "precio de diésel y costo de combustible, peajes, categoría de peso, tiempo de tránsito y "
-            "factibilidad del turno, condiciones de mercado en la zona de entrega, requisitos especiales "
-            "(liftgate, pallet jack, equipo), condición DIRECT y otros riesgos operativos.\n"
+            "factibilidad del turno, paradas extra, requisitos especiales (liftgate, pallet jack, equipo), "
+            "condición DIRECT y otros riesgos operativos.\n"
             "- Cada item de traffic_light necesita un motivo corto que refiera a los números provistos.\n"
-            "- alerts debe mencionar solo condiciones presentes en los datos (equipo requerido, baja "
-            "disponibilidad de cargas en la zona de entrega, turno vencido, riesgo de perder la ventana, "
-            "requisitos especiales).\n"
+            "- alerts debe mencionar solo condiciones presentes en los datos (paradas extra, liftgate "
+            "requerido, equipo requerido, baja disponibilidad de cargas en la zona de entrega, turno "
+            "vencido, riesgo de perder la ventana, requisitos especiales).\n"
             "- negotiation.recommended_level debe ser uno de los niveles computados y ser coherente "
             "con la tarifa ofrecida versus los niveles computados.\n"
             "- negotiation.broker_phrases debe contener de 3 a 5 frases en español con los argumentos "
-            "numéricos (tarifa por milla total, piso de costo, referencia de mercado cuando esté disponible).\n"
+            "numéricos (tarifa por milla total, piso de costo, paradas extra, liftgate y referencia de "
+            "mercado como contexto).\n"
+            "- Los datos de mercado son solo referencia visual: no cambies ni bases el cálculo de precios en ellos.\n"
             "- recommendation nunca debe ser \"accept\" cuando la tarifa ofrecida está por debajo del nivel rojo.\n"
             "- weather_note debe aclarar si las alertas se pueden vincular a la ruta o si son solo "
             "información de área.\n"

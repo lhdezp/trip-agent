@@ -56,29 +56,26 @@ async def run_analysis(
     interface: str,
     images: list[bytes],
     image_mime_types: list[str],
-    mpg: float,
     current_location: LocationInput,
-    price_multipliers: tuple[float, float, float] | None = None,
+    price_rates: tuple[float, float, float] | None = None,
     fixed_cost_per_mile: float | None = None,
 ) -> AnalysisState:
     initial: AnalysisState = {
         "interface": interface,
         "images": images,
         "image_mime_types": image_mime_types,
-        "mpg": mpg,
         "current_location": current_location.model_dump(),
         "issues": [],
         "error": None,
     }
-    if price_multipliers is not None:
-        initial["price_multipliers"] = price_multipliers
+    if price_rates is not None:
+        initial["price_rates"] = price_rates
     if fixed_cost_per_mile is not None:
         initial["fixed_cost_per_mile"] = fixed_cost_per_mile
     logger.info(
-        "run_analysis: interface=%s images=%d mpg=%g location=%s",
+        "run_analysis: interface=%s images=%d location=%s",
         interface,
         len(images),
-        mpg,
         current_location.text or f"({current_location.lat},{current_location.lon})",
     )
     result = await GRAPH.ainvoke(initial)

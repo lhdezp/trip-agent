@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import re
 from dataclasses import dataclass, field
 
 from aiogram import Bot, Dispatcher, F, Router
@@ -25,12 +24,12 @@ logger = logging.getLogger(__name__)
 
 HELP = (
     "Analizador de Carga de Camión\n\n"
-    "1. Configurá el MPG una sola vez: /mpg 6.5\n"
-    "2. Enviá una o más capturas de la oferta de carga.\n"
-    "3. Compartí tu ubicación cuando el bot la pida (se pide en cada análisis).\n\n"
-    "Precios: /setprices 2.50 2.25 2.10 (óptima, media, mínima)\n"
+    "1. Enviá una o más capturas de la oferta de carga.\n"
+    "2. Compartí tu ubicación cuando el bot la pida (se pide en cada análisis).\n\n"
+    "El consumo se calcula con un rendimiento fijo de 5 MPG.\n"
+    "Rates por milla: /setrates 2.50 2.25 2.00 (verde, amarillo, rojo)\n"
     "Costo operativo: /setcost 1.20 (USD por milla)\n"
-    "Comandos: /mpg, /location, /setprices, /setcost, /reset, /reset all"
+    "Comandos: /location, /setrates, /setcost, /reset, /reset all"
 )
 
 LOCATION_KEYBOARD = ReplyKeyboardMarkup(
@@ -44,15 +43,11 @@ LOCATION_PROMPT = (
     "Tocá «Compartir ubicación» o escribí: /location Ciudad, ST (ej: /location Dallas, TX)"
 )
 
-PRICE_USAGE = "Uso: /setprices 2.50 2.25 2.10 (óptima, media, mínima)"
-
-# Anything above this is a load number or a typo, not a truck MPG.
-MAX_MPG = 30.0
+PRICE_USAGE = "Uso: /setrates 2.50 2.25 2.00 (verde, amarillo, rojo, en USD por milla)"
 
 
 @dataclass
 class ChatSession:
-    mpg: float | None = None
     location: LocationInput | None = None
     images: list[bytes] = field(default_factory=list)
     mime_types: list[str] = field(default_factory=list)
@@ -67,7 +62,7 @@ def _session(message: Message) -> ChatSession:
     chat_id = message.chat.id
     session = SESSIONS.get(chat_id)
     if session is None:
-        session = ChatSession(mpg=store.get_chat_mpg(chat_id))
+        session = ChatSession()
         SESSIONS[chat_id] = session
     return session
 
@@ -80,33 +75,20 @@ def _allowed(message: Message) -> bool:
 router.message.filter(_allowed)
 
 
-def _parse_mpg(text: str | None) -> float | None:
-    if not text:
-        return None
-    match = re.search(r"(\d+(?:[.,]\d+)?)", text)
-    if not match:
-        return None
-    try:
-        value = float(match.group(1).replace(",", "."))
-    except ValueError:
-        return None
-    return value if 0 < value <= MAX_MPG else None
-
-
 def _chunks(text: str, size: int = 4000) -> list[str]:
     return [text[index : index + size] for index in range(0, len(text), size)] or [text]
 
 
-def _ratios(values: tuple[float, float, float]) -> str:
+def _rates(values: tuple[float, float, float]) -> str:
     return " / ".join(f"{value:.2f}" for value in values)
 
 
-def _default_multipliers() -> tuple[float, float, float]:
+def _default_rates() -> tuple[float, float, float]:
     settings = get_settings()
     return (
-        settings.green_multiplier,
-        settings.yellow_multiplier,
-        settings.red_multiplier,
+        settings.green_rate,
+        settings.yellow_rate,
+        settings.red_rate,
     )
 
 
@@ -125,9 +107,8 @@ async def _run_and_reply(message: Message, bot: Bot, session: ChatSession) -> No
             interface="telegram",
             images=list(session.images),
             image_mime_types=list(session.mime_types),
-            mpg=float(session.mpg or 0),
             current_location=session.location or LocationInput(),
-            price_multipliers=store.get_price_multipliers(),
+            price_rates=store.get_price_rates(),
             fixed_cost_per_mile=store.get_fixed_cost_per_mile(),
         )
     except Exception as exc:  # provider or graph failure
@@ -154,17 +135,13 @@ async def _run_and_reply(message: Message, bot: Bot, session: ChatSession) -> No
 
 async def _maybe_run(message: Message, bot: Bot, session: ChatSession) -> None:
     logger.info(
-        "telegram: chat=%s session: images=%d mpg=%s location_fresh=%s",
+        "telegram: chat=%s session: images=%d location_fresh=%s",
         message.chat.id,
         len(session.images),
-        session.mpg,
         session.location_fresh,
     )
     if not session.images:
         await message.answer("Primero enviá una captura de pantalla de la oferta de carga.")
-        return
-    if session.mpg is None:
-        await message.answer("¿Cuál es el MPG de tu camión? Enviá /mpg 6.5")
         return
     if not session.location_fresh or session.location is None:
         await _request_location(message, session)
@@ -186,30 +163,18 @@ async def cmd_reset(message: Message, command: CommandObject) -> None:
     session.location_fresh = False
     session.awaiting_location = False
     if (command.args or "").strip().lower() == "all":
-        session.mpg = None
-        store.set_chat_mpg(message.chat.id, None)
+        session.location = None
+        session.location_fresh = False
+        session.awaiting_location = False
         await message.answer(
-            "Sesión y configuración borradas.",
+            "Sesión borrada.",
             reply_markup=ReplyKeyboardRemove(),
         )
         return
     await message.answer(
-        "Capturas pendientes borradas. El MPG se mantiene.",
+        "Capturas pendientes borradas.",
         reply_markup=ReplyKeyboardRemove(),
     )
-
-
-@router.message(Command("mpg"))
-async def cmd_mpg(message: Message, command: CommandObject, bot: Bot) -> None:
-    value = _parse_mpg(command.args)
-    if value is None:
-        await message.answer("Uso: /mpg 6.5")
-        return
-    session = _session(message)
-    session.mpg = value
-    store.set_chat_mpg(message.chat.id, value)
-    await message.answer(f"MPG establecido en {value:g}. Se mantiene hasta que lo cambies.")
-    await _maybe_run(message, bot, session)
 
 
 @router.message(Command("location"))
@@ -258,10 +223,6 @@ async def on_photo(message: Message, bot: Bot) -> None:
         session.images = session.images[-settings.max_images_per_analysis :]
         session.mime_types = session.mime_types[-settings.max_images_per_analysis :]
 
-    mpg = _parse_mpg(message.caption)
-    if mpg is not None:
-        session.mpg = mpg
-        store.set_chat_mpg(message.chat.id, mpg)
     await _maybe_run(message, bot, session)
 
 
@@ -283,10 +244,6 @@ async def on_document(message: Message, bot: Bot) -> None:
         session.images = session.images[-settings.max_images_per_analysis :]
         session.mime_types = session.mime_types[-settings.max_images_per_analysis :]
 
-    mpg = _parse_mpg(message.caption)
-    if mpg is not None:
-        session.mpg = mpg
-        store.set_chat_mpg(message.chat.id, mpg)
     await _maybe_run(message, bot, session)
 
 
@@ -299,43 +256,31 @@ async def on_text(message: Message, bot: Bot) -> None:
         await message.answer("Comando desconocido. Enviá /help para ver los comandos disponibles.")
         return
     session = _session(message)
-    mpg = _parse_mpg(text) if text.replace(".", "", 1).replace(",", "", 1).isdigit() else None
-    if mpg is not None:
-        if session.mpg is not None:
-            await message.answer(
-                f"MPG ya configurado en {session.mpg:g}. Usá /mpg para cambiarlo."
-            )
-            return
-        session.mpg = mpg
-        store.set_chat_mpg(message.chat.id, mpg)
-        await message.answer(f"MPG establecido en {mpg:g}. Se mantiene hasta que lo cambies.")
-    else:
-        session.location = LocationInput(text=text)
-        session.location_fresh = True
-        session.awaiting_location = False
-        await message.answer(
-            f"Ubicación establecida en {text}.",
-            reply_markup=ReplyKeyboardRemove(),
-        )
+    session.location = LocationInput(text=text)
+    session.location_fresh = True
+    session.awaiting_location = False
+    await message.answer(
+        f"Ubicación establecida en {text}.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
     await _maybe_run(message, bot, session)
 
 
-@router.message(Command("setprices"))
-async def cmd_setprices(message: Message, command: CommandObject) -> None:
+@router.message(Command("setrates", "setprices"))
+async def cmd_setrates(message: Message, command: CommandObject) -> None:
     args = (command.args or "").strip()
     if not args:
-        configured = store.get_price_multipliers()
-        values = configured or _default_multipliers()
+        configured = store.get_price_rates()
+        values = configured or _default_rates()
         source = "configurados" if configured else "default del .env"
         await message.answer(
-            f"Ratios actuales ({source}): {_ratios(values)}\n"
-            "Se aplican cuando no hay tarifa de lane.\n"
+            f"Rates actuales ({source}): {_rates(values)} USD/mi\n"
             f"{PRICE_USAGE}"
         )
         return
     if args.lower() == "reset":
-        store.set_price_multipliers(None)
-        await message.answer(f"Ratios restaurados al .env: {_ratios(_default_multipliers())}")
+        store.set_price_rates(None)
+        await message.answer(f"Rates restaurados al .env: {_rates(_default_rates())} USD/mi")
         return
     parts = args.replace(",", " ").split()
     if len(parts) != 3:
@@ -347,20 +292,20 @@ async def cmd_setprices(message: Message, command: CommandObject) -> None:
         await message.answer(PRICE_USAGE)
         return
     if any(value <= 0 for value in values):
-        await message.answer("Los ratios deben ser mayores a cero.")
+        await message.answer("Los rates deben ser mayores a cero.")
         return
     if not values[0] > values[1] > values[2]:
-        await message.answer("El orden es óptima > media > mínima. Ejemplo: 2.50 2.25 2.10")
+        await message.answer("El orden es verde > amarillo > rojo. Ejemplo: 2.50 2.25 2.00")
         return
     if values[2] < 1.0:
         await message.answer(
-            "La mínima no puede ser menor a 1.0: sería vender por debajo del costo."
+            "El rate rojo no puede ser menor a 1.0: sería vender por debajo del costo."
         )
         return
-    store.set_price_multipliers((values[0], values[1], values[2]))
+    store.set_price_rates((values[0], values[1], values[2]))
     await message.answer(
-        f"Ratios guardados: {_ratios((values[0], values[1], values[2]))} "
-        "(se aplican cuando no hay tarifa de lane)."
+        f"Rates guardados: {_rates((values[0], values[1], values[2]))} USD/mi. "
+        "El precio final es rate × millas totales + extras."
     )
 
 
@@ -402,9 +347,8 @@ async def _poll() -> None:
     dispatcher.include_router(router)
     await bot.set_my_commands(
         [
-            BotCommand(command="mpg", description="Establecer el MPG del camión"),
             BotCommand(command="location", description="Establecer la ubicación actual"),
-            BotCommand(command="setprices", description="Ratios de precio (óptima, media, mínima)"),
+            BotCommand(command="setrates", description="Rates por milla (verde, amarillo, rojo)"),
             BotCommand(command="setcost", description="Costo operativo por milla"),
             BotCommand(command="reset", description="Limpiar capturas pendientes"),
             BotCommand(command="help", description="Mostrar cómo usar el bot"),

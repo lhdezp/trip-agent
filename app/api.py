@@ -68,7 +68,6 @@ async def pki_validation_proof(proof_name: str) -> FileResponse | JSONResponse:
 class AnalyzeRequest(BaseModel):
     images_base64: list[str] = Field(default_factory=list)
     image_base64: str | None = None
-    mpg: float
     location: LocationInput | str
 
 
@@ -194,8 +193,8 @@ async def info() -> dict:
         "ui": "/",
         "login": "/login",
         "endpoints": {
-            "POST /analyze": "JSON body with images_base64, mpg and location",
-            "POST /analyze (image/*)": "Raw image body with ?mpg= and ?location= query params",
+            "POST /analyze": "JSON body with images_base64 and location",
+            "POST /analyze (image/*)": "Raw image body with ?location= query param",
             "GET /health": "Provider configuration status",
             "GET /info": "This endpoint index",
         },
@@ -223,7 +222,6 @@ async def health() -> dict:
 @app.post("/analyze")
 async def analyze(
     request: Request,
-    mpg: float | None = Query(default=None),
     location: str | None = Query(default=None),
 ):
     _authorize(request)
@@ -232,7 +230,6 @@ async def analyze(
 
     images: list[bytes] = []
     mime_types: list[str] = []
-    parsed_mpg = mpg
     parsed_location: LocationInput | str | None = location
 
     if content_type.startswith("application/json"):
@@ -246,7 +243,6 @@ async def analyze(
             encoded.insert(0, payload.image_base64)
         images = [_decode_base64(value) for value in encoded]
         mime_types = [_detect_mime(data) for data in images]
-        parsed_mpg = payload.mpg
         parsed_location = payload.location
     elif content_type.startswith("image/"):
         raw = await request.body()
@@ -254,8 +250,6 @@ async def analyze(
             raise HTTPException(status_code=400, detail="Empty image body.")
         images = [raw]
         mime_types = [content_type.split(";")[0].strip()]
-        if parsed_mpg is None:
-            raise HTTPException(status_code=422, detail="mpg query parameter is required.")
     else:
         raise HTTPException(
             status_code=415,
@@ -269,16 +263,13 @@ async def analyze(
             status_code=422,
             detail=f"Too many screenshots (max {settings.max_images_per_analysis}).",
         )
-    if parsed_mpg is None or parsed_mpg <= 0:
-        raise HTTPException(status_code=422, detail="mpg must be greater than zero.")
 
-    logger.info("analyze: %d image(s), mpg=%s, location=%s", len(images), parsed_mpg, parsed_location)
+    logger.info("analyze: %d image(s), location=%s", len(images), parsed_location)
     try:
         state = await run_analysis(
             interface="rest",
             images=images,
             image_mime_types=mime_types,
-            mpg=float(parsed_mpg),
             current_location=_as_location(parsed_location),
         )
     except Exception as exc:  # unexpected provider or graph failure

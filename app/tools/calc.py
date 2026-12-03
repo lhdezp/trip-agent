@@ -47,6 +47,7 @@ def _build_levels(
     break_even: float,
     total_miles: float,
     loaded_miles: float | None,
+    accessorial_total: float = 0.0,
 ) -> list[PriceLevel]:
     # Keep the three levels ordered and never below the calculated cost floor.
     red_rpm = max(red_rpm, break_even)
@@ -55,61 +56,65 @@ def _build_levels(
 
     levels: list[PriceLevel] = []
     for label, rpm in (("green", green_rpm), ("yellow", yellow_rpm), ("red", red_rpm)):
-        total = round(rpm * total_miles, 2)
+        total = round(rpm * total_miles + accessorial_total, 2)
         loaded_rpm = round(total / loaded_miles, 2) if loaded_miles else None
         levels.append(
             PriceLevel(
                 label=label,  # type: ignore[arg-type]
                 total_price=total,
-                rate_per_total_mile=round(rpm, 2),
+                rate_per_total_mile=round(total / total_miles, 2),
                 rate_per_loaded_mile=loaded_rpm,
             )
         )
     return levels
 
 
-def cost_based_levels(
-    cost_floor: float | None,
-    total_miles: float | None,
-    loaded_miles: float | None,
-    multipliers: tuple[float, float, float],
-) -> list[PriceLevel]:
-    """Price levels as cost x multiplier, for the configured ratios."""
-    if cost_floor is None or not total_miles:
-        return []
-    break_even = cost_floor / total_miles
-    green_rpm, yellow_rpm, red_rpm = (break_even * value for value in multipliers)
-    return _build_levels(green_rpm, yellow_rpm, red_rpm, break_even, total_miles, loaded_miles)
+def _accessorials(load: LoadData, settings: Settings) -> tuple[int, float, float, float]:
+    """Return (extra stops, extra stops cost, liftgate cost, total)."""
+    pickups = (
+        load.pickup_count
+        if load.pickup_count is not None
+        else sum(1 for stop in load.stops if stop.type == "pickup")
+    )
+    deliveries = (
+        load.drop_count
+        if load.drop_count is not None
+        else sum(1 for stop in load.stops if stop.type == "delivery")
+    )
+    extra_stops = max(0, pickups + deliveries - 2)
+    extra_stops_cost = round(extra_stops * settings.extra_stop_fee, 2)
+    liftgate_cost = round(settings.liftgate_fee, 2) if load.liftgate else 0.0
+    return extra_stops, extra_stops_cost, liftgate_cost, round(extra_stops_cost + liftgate_cost, 2)
 
 
 def _price_levels(
     cost_floor: float | None,
     total_miles: float | None,
     loaded_miles: float | None,
-    market_rate: float | None,
     settings: Settings,
-    multipliers: tuple[float, float, float] | None = None,
+    accessorial_total: float = 0.0,
+    rates: tuple[float, float, float] | None = None,
 ) -> tuple[list[PriceLevel], float | None]:
     if cost_floor is None or not total_miles:
         return [], None
 
     break_even = cost_floor / total_miles
-    if market_rate:
-        green_rpm = max(
-            break_even * settings.green_multiplier,
-            market_rate * settings.market_green_multiplier,
-        )
-        yellow_rpm = market_rate * settings.market_yellow_multiplier
-        red_rpm = break_even * settings.market_red_multiplier
-    else:
-        values = multipliers or (
-            settings.green_multiplier,
-            settings.yellow_multiplier,
-            settings.red_multiplier,
-        )
-        green_rpm, yellow_rpm, red_rpm = (break_even * value for value in values)
+    values = rates or (
+        settings.green_rate,
+        settings.yellow_rate,
+        settings.red_rate,
+    )
+    green_rpm, yellow_rpm, red_rpm = values
 
-    levels = _build_levels(green_rpm, yellow_rpm, red_rpm, break_even, total_miles, loaded_miles)
+    levels = _build_levels(
+        green_rpm,
+        yellow_rpm,
+        red_rpm,
+        break_even,
+        total_miles,
+        loaded_miles,
+        accessorial_total,
+    )
     return levels, levels[1].total_price
 
 
@@ -136,16 +141,19 @@ def build_calculations(
     load: LoadData,
     routes: RoutesResult,
     fuel: FuelResult,
-    mpg: float,
     settings: Settings,
-    market_rate_per_mile: float | None = None,
-    price_multipliers: tuple[float, float, float] | None = None,
+    price_rates: tuple[float, float, float] | None = None,
     fixed_cost_per_mile: float | None = None,
     now: datetime | None = None,
 ) -> Calculations:
     now = now or datetime.now(timezone.utc)
     unavailable: list[str] = []
     assumptions: list[str] = []
+
+    mpg = settings.assumed_mpg
+    assumptions.append(
+        f"Se usa un rendimiento fijo de {mpg:g} MPG para estimar el combustible."
+    )
 
     fixed_cost = (
         settings.fixed_cost_per_mile if fixed_cost_per_mile is None else fixed_cost_per_mile
@@ -202,6 +210,18 @@ def build_calculations(
     if cost_floor is not None and total_miles:
         break_even_rpm = round(cost_floor / total_miles, 2)
 
+    extra_stops, extra_stops_cost, liftgate_cost, accessorial_total = _accessorials(
+        load, settings
+    )
+    if extra_stops:
+        assumptions.append(
+            f"Se suman {extra_stops} parada(s) extra a {settings.extra_stop_fee:g} USD cada una."
+        )
+    if liftgate_cost:
+        assumptions.append(
+            f"Se suma el cargo de liftgate de {settings.liftgate_fee:g} USD a cada nivel de precio."
+        )
+
     posted_rate = load.posted_rate
     posted_rpm_total = None
     posted_rpm_loaded = None
@@ -218,9 +238,9 @@ def build_calculations(
         cost_floor,
         total_miles,
         loaded_miles,
-        market_rate_per_mile,
         settings,
-        multipliers=price_multipliers,
+        accessorial_total=accessorial_total,
+        rates=price_rates,
     )
 
     appointment_status = "unknown"
@@ -273,6 +293,10 @@ def build_calculations(
         fuel_cost=fuel_cost,
         toll_cost=None,
         toll_present=toll_present,
+        extra_stops=extra_stops,
+        extra_stops_cost=extra_stops_cost,
+        liftgate_cost=liftgate_cost,
+        accessorial_total=accessorial_total,
         cost_floor=cost_floor,
         break_even_rpm_total=break_even_rpm,
         posted_rate=posted_rate,

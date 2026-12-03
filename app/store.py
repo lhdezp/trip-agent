@@ -1,8 +1,9 @@
 """Small JSON-backed store for Telegram state.
 
 The bot runs as a single long-polling process, so a tiny atomic JSON file is
-enough. Only two things survive a restart: the MPG per chat and the global
-pricing rules. Pending screenshots and the current location never touch disk.
+enough. Only two things survive a restart: the global pricing rates and the
+fixed operating cost. Pending screenshots and the current location never touch
+disk.
 """
 
 import json
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 
-PriceMultipliers = tuple[float, float, float]
+PriceRates = tuple[float, float, float]
 
 
 def _path() -> Path:
@@ -46,55 +47,10 @@ def _write(data: dict) -> None:
     os.replace(tmp, path)
 
 
-def _chat_entry(data: dict, chat_id: int) -> dict:
-    chats = data.get("chats")
-    if not isinstance(chats, dict):
-        chats = {}
-        data["chats"] = chats
-    entry = chats.get(str(chat_id))
-    if not isinstance(entry, dict):
-        entry = {}
-        chats[str(chat_id)] = entry
-    return entry
-
-
-def get_chat_mpg(chat_id: int) -> float | None:
+def get_price_rates() -> PriceRates | None:
     with _lock:
         data = _read()
-    chats = data.get("chats")
-    entry = chats.get(str(chat_id)) if isinstance(chats, dict) else None
-    if not isinstance(entry, dict):
-        return None
-    value = entry.get("mpg")
-    if isinstance(value, (int, float)) and value > 0:
-        return float(value)
-    return None
-
-
-def set_chat_mpg(chat_id: int, mpg: float | None) -> None:
-    with _lock:
-        data = _read()
-        entry = _chat_entry(data, chat_id)
-        if mpg is None:
-            entry.pop("mpg", None)
-        else:
-            entry["mpg"] = float(mpg)
-        _write(data)
-
-
-def clear_chat(chat_id: int) -> None:
-    with _lock:
-        data = _read()
-        chats = data.get("chats")
-        if isinstance(chats, dict):
-            chats.pop(str(chat_id), None)
-            _write(data)
-
-
-def get_price_multipliers() -> PriceMultipliers | None:
-    with _lock:
-        data = _read()
-    values = data.get("price_multipliers")
+    values = data.get("price_rates")
     if (
         isinstance(values, list)
         and len(values) == 3
@@ -104,13 +60,14 @@ def get_price_multipliers() -> PriceMultipliers | None:
     return None
 
 
-def set_price_multipliers(values: PriceMultipliers | None) -> None:
+def set_price_rates(values: PriceRates | None) -> None:
     with _lock:
         data = _read()
+        data.pop("price_multipliers", None)
         if values is None:
-            data.pop("price_multipliers", None)
+            data.pop("price_rates", None)
         else:
-            data["price_multipliers"] = [float(value) for value in values]
+            data["price_rates"] = [float(value) for value in values]
         _write(data)
 
 

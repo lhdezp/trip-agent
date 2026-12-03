@@ -43,20 +43,25 @@ class Settings(BaseSettings):
     # (e.g. the static UI hosted on Vercel). Empty disables CORS.
     allowed_origins: str = ""
 
-    # Telegram session state (MPG per chat, global price ratios).
+    # Telegram session state (global price rates and operating cost).
     state_path: str = "data/telegram_state.json"
 
-    # Negotiation heuristics. These are project rules, not provider data.
-    green_multiplier: float = 2.50
-    yellow_multiplier: float = 2.25
-    red_multiplier: float = 2.10
-    market_green_multiplier: float = 1.00
-    market_yellow_multiplier: float = 0.92
-    market_red_multiplier: float = 1.15
+    # Negotiation rates in USD per total mile. Prices are rate x total miles,
+    # and flat accessorials are added on top of each level.
+    green_rate: float = 2.50
+    yellow_rate: float = 2.25
+    red_rate: float = 2.00
+
+    # Flat accessorials added to every price level.
+    extra_stop_fee: float = 75.0
+    liftgate_fee: float = 100.0
 
     # Fixed operating cost per mile (driver, maintenance, insurance, truck).
     # Added to the diesel cost to build the cost floor. Zero keeps the old behavior.
     fixed_cost_per_mile: float = 0.0
+
+    # Fixed fuel efficiency used for every calculation.
+    assumed_mpg: float = 5.0
 
     # Declared operating assumptions, only used when a provider value is missing.
     average_speed_mph: float = 55.0

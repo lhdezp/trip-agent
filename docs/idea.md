@@ -7,8 +7,9 @@ Desarrollar una aplicación que analice ofertas de transporte de carga de Estado
 El usuario proporciona:
 
 - Una captura de la oferta de carga.
-- El MPG del camión.
 - Su ubicación actual.
+
+El consumo de combustible se estima con un rendimiento fijo de 5 MPG.
 
 La aplicación extrae la información de la carga, obtiene datos geográficos, calcula rutas y costes, consulta información del combustible, del mercado y del clima, y finalmente genera un análisis que ayude al transportista a decidir si debe aceptar, negociar o rechazar la oferta.
 
@@ -20,13 +21,13 @@ La aplicación tendrá dos interfaces:
 
 ### API REST
 
-Recibirá la captura, el MPG y la ubicación actual. La ubicación se enviará como coordenadas o como información de ubicación que la aplicación pueda resolver.
+Recibirá la captura y la ubicación actual. La ubicación se enviará como coordenadas o como información de ubicación que la aplicación pueda resolver.
 
 La respuesta será un JSON estructurado con todas las secciones del análisis.
 
 ### Bot de Telegram
 
-Recibirá la captura y el MPG. La ubicación se obtendrá cuando el usuario comparta su ubicación mediante Telegram o se utilizará una ubicación que haya proporcionado previamente.
+Recibirá la captura. La ubicación se obtendrá cuando el usuario comparta su ubicación mediante Telegram o se utilizará una ubicación que haya proporcionado previamente.
 
 La respuesta será un mensaje de texto plano, listo para presentarse directamente en Telegram.
 
@@ -153,7 +154,7 @@ Como mínimo, se calcularán los valores necesarios para el análisis:
 - Millas vacías hasta el pickup.
 - Millas cargadas de la ruta.
 - Millas totales consideradas para la operación.
-- Coste estimado de combustible, usando el MPG proporcionado y el precio de diésel disponible.
+- Coste estimado de combustible, usando un rendimiento fijo de 5 MPG y el precio de diésel disponible.
 - Coste de peajes, si el proveedor devuelve ese dato.
 - Tiempo estimado de recorrido, cuando existan datos suficientes.
 - Valores de precio por milla total y por milla cargada para los precios que se evalúen.
@@ -204,13 +205,13 @@ Se indicará cuando un dato no esté presente en la captura o no haya podido ext
 
 ### 4.2. Negociación
 
-- Tres niveles de precio sugerido, identificados como verde, amarillo y rojo.
+- Tres niveles de precio sugerido, identificados como verde ("Empieza aquí"), amarillo ("Buen precio") y rojo ("No bajes de aquí").
 - Precio por milla total.
 - Precio por milla cargada.
 - Precio recomendado para solicitar al broker.
 - Frases en inglés para justificar la solicitud de un mejor precio.
 
-Los precios sugeridos deben basarse en los costes calculados y en los indicadores de mercado disponibles. Si faltan datos importantes, esa limitación debe reflejarse en la recomendación.
+Cada nivel de precio se calcula como `rate × millas totales` usando rates por defecto de 2.50, 2.25 y 2.00 USD por milla, más los cargos extra: 75 USD por parada adicional a la primera recogida y entrega, y 100 USD por liftgate. Los datos de mercado se muestran al usuario como referencia, pero no entran en el cálculo ni modifican los precios.
 
 ### 4.3. Análisis mediante semáforo
 
@@ -221,7 +222,8 @@ Se evaluarán los factores disponibles y se mostrarán con indicadores verde, am
 - Peajes.
 - Peso: ligero, normal o pesado.
 - Tiempo estimado y posibilidad de llegar a la cita.
-- Condiciones del mercado en la zona de entrega.
+- Paradas extra y su costo.
+- Condiciones del mercado en la zona de entrega (solo contexto visual).
 - Extras y requisitos especiales.
 - Condición DIRECT.
 - Otros riesgos operativos relevantes.

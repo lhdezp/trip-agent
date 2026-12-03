@@ -48,9 +48,14 @@ not need a build step.
 
 1. Enter `API_SECRET` on the login page.
 2. Upload a load board screenshot (PNG, JPEG or WebP, up to 10 MB).
-3. Enter the truck MPG.
-4. Share the browser location or type a city and state manually.
-5. Run the analysis and review the structured report.
+3. Share the browser location or type a city and state manually.
+4. Run the analysis and review the structured report.
+
+Fuel is estimated with a fixed 5 MPG. Prices are computed as
+`rate × total miles + accessorials`, where the default rates are $2.50 (green),
+$2.25 (yellow) and $2.00 (red) per total mile, plus $75 per extra stop and $100
+for liftgate. Market data is displayed for context only and is not used in the
+price calculation.
 
 The login sets a signed `HttpOnly` cookie valid for 7 days. It is stateless: the
 server signs the expiry with a key derived from `API_SECRET`, so changing the secret
@@ -82,21 +87,23 @@ side by side.
 ```json
 {
   "images_base64": ["<base64 screenshot>"],
-  "mpg": 6.5,
   "location": "Dallas, TX"
 }
 ```
 
 `location` also accepts `{"lat": 32.77, "lon": -96.79}`. Alternatively send a raw
-`image/*` body with `?mpg=6.5&location=Dallas,TX` query parameters.
+`image/*` body with a `?location=Dallas,TX` query parameter.
 
 `GET /health` reports which providers are configured. `GET /info` lists the available
 endpoints and the UI/login paths.
 
 ## Telegram
 
-Send the screenshot, then `/mpg 6.5` and `/location Dallas, TX` (or share the location
-attachment). The analysis is sent automatically once all three inputs are available.
+Send the screenshot, then `/location Dallas, TX` (or share the location
+attachment). The analysis is sent automatically once all inputs are available.
+Fuel uses a fixed 5 MPG, so there is no per-chat MPG setting. Use `/setrates`
+(alias `/setprices`) to change the per-mile rates and `/setcost` for the fixed
+operating cost.
 
 ## Pipeline
 

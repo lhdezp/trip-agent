@@ -152,6 +152,10 @@ class Calculations(BaseModel):
     fuel_cost: float | None = None
     toll_cost: float | None = None
     toll_present: bool | None = None
+    extra_stops: int = 0
+    extra_stops_cost: float | None = None
+    liftgate_cost: float | None = None
+    accessorial_total: float | None = None
     cost_floor: float | None = None
     break_even_rpm_total: float | None = None
     posted_rate: float | None = None
@@ -219,7 +223,7 @@ class Negotiation(BaseModel):
     recommended_ask: float | None = None
     rationale: list[str] = Field(default_factory=list)
     broker_phrases: list[str] = Field(default_factory=list)
-    basis: str = "cost-based heuristic"
+    basis: str = "rate-based"
 
 
 class WeatherTraffic(BaseModel):
@@ -251,8 +255,7 @@ class AnalysisState(TypedDict, total=False):
     interface: str
     images: list[bytes]
     image_mime_types: list[str]
-    mpg: float
-    price_multipliers: tuple[float, float, float]
+    price_rates: tuple[float, float, float]
     fixed_cost_per_mile: float
     current_location: dict
     load: LoadData

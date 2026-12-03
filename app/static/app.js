@@ -1,6 +1,4 @@
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_MPG = 30;
-const MPG_STORAGE_KEY = "trip-agent:mpg";
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 const state = {
@@ -17,7 +15,6 @@ const dom = {
   imagePreview: document.querySelector("#image-preview"),
   previewImg: document.querySelector("#preview-img"),
   removeImage: document.querySelector("#remove-image"),
-  mpgInput: document.querySelector("#mpg-input"),
   geolocateButton: document.querySelector("#geolocate-button"),
   locationStatus: document.querySelector("#location-status"),
   gpsCard: document.querySelector("#gps-card"),
@@ -55,9 +52,9 @@ const STATUS = {
   unknown: { label: "Sin datos", tone: "unknown" },
 };
 const LEVELS = {
-  green: { label: "Óptima", tone: "green" },
-  yellow: { label: "Media", tone: "yellow" },
-  red: { label: "Mínima", tone: "red" },
+  green: { label: "Empieza aquí", tone: "green" },
+  yellow: { label: "Buen precio", tone: "yellow" },
+  red: { label: "No bajes de aquí", tone: "red" },
 };
 const COVERAGE = {
   state: "Estado",
@@ -506,8 +503,8 @@ function renderNegotiation(data) {
     ),
   );
   const basis =
-    neg.basis === "market-anchored"
-      ? "Anclado al mercado"
+    neg.basis === "rate-based"
+      ? "Rates por milla + extras"
       : "Heurística de costos";
   return card(
     "Precios y negociación",
@@ -551,6 +548,10 @@ function renderCosts(data) {
       metric("Diésel", diesel),
       metric("Galones", number(calc.fuel_gallons, 2)),
       metric("Costo combustible", money(calc.fuel_cost)),
+      metric("Paradas extra", number(calc.extra_stops, 0)),
+      metric("Cargo por paradas", money(calc.extra_stops_cost)),
+      metric("Cargo liftgate", money(calc.liftgate_cost)),
+      metric("Extras total", money(calc.accessorial_total)),
       metric("Peajes", tollText(calc.toll_present)),
       metric("Peso", weightText(load, calc)),
       metric("Tránsito cargado", transitText(calc)),
@@ -709,6 +710,10 @@ function renderMarket(data) {
     : "n/d";
   return card(
     "Mercado",
+    el("p", {
+      class: "hint",
+      text: "Solo referencia: no entra en el cálculo de precios.",
+    }),
     market.headline
       ? el("p", { class: "market-headline", text: market.headline })
       : null,
@@ -866,21 +871,13 @@ function showResultsError(message) {
       el("div", { class: "alert alert-error" }, el("strong", { text: "Error" }), message),
       el("p", {
         class: "hint",
-        text: "Revisá la captura, el MPG y la ubicación, y volvé a intentar.",
+        text: "Revisá la captura y la ubicación, y volvé a intentar.",
       }),
     ),
   );
   dom.results.hidden = false;
   dom.emptyState.hidden = true;
   dom.resultsStatus.textContent = "El análisis falló.";
-}
-
-function parseMpg(raw) {
-  const normalized = String(raw ?? "").trim().replace(",", ".");
-  if (!normalized) return null;
-  const value = Number(normalized);
-  if (!Number.isFinite(value) || value <= 0 || value > MAX_MPG) return null;
-  return value;
 }
 
 function clearFormError() {
@@ -1075,21 +1072,10 @@ async function submitAnalysis(event) {
     showFormError("Subí una captura de la oferta para continuar.", dom.dropzone);
     return;
   }
-  const mpg = parseMpg(dom.mpgInput.value);
-  if (mpg === null) {
-    showFormError(`Ingresá un MPG válido entre 0 y ${MAX_MPG}.`, dom.mpgInput);
-    return;
-  }
   const location = currentLocation();
   if (!location) {
     showFormError("Usá tu ubicación GPS o escribí ciudad y estado.", dom.locationInput);
     return;
-  }
-
-  try {
-    window.localStorage.setItem(MPG_STORAGE_KEY, String(mpg));
-  } catch {
-    // Storage can be unavailable in private mode; it is optional.
   }
 
   setLoading(true);
@@ -1103,7 +1089,6 @@ async function submitAnalysis(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         images_base64: [state.imageDataUrl],
-        mpg,
         location,
       }),
     });
@@ -1225,7 +1210,6 @@ function bindEvents() {
     }
   });
 
-  dom.mpgInput.addEventListener("input", clearFormError);
   dom.locationInput.addEventListener("input", () => {
     clearFormError();
     if (!state.gps) {
@@ -1242,12 +1226,6 @@ function bindEvents() {
 }
 
 function init() {
-  try {
-    const saved = window.localStorage.getItem(MPG_STORAGE_KEY);
-    if (saved && parseMpg(saved) !== null) dom.mpgInput.value = saved;
-  } catch {
-    // Ignore unavailable storage.
-  }
   setLocationStatus("Sin ubicación.");
   bindEvents();
 }

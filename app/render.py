@@ -3,16 +3,20 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.config import get_settings
 from app.models import AnalysisResponse, GeocodedLocation, LoadData, PriceLevel, RouteSegment, Stop
-from app.tools.calc import cost_based_levels
 
 LIGHT = {"green": "🟢", "yellow": "🟡", "red": "🔴", "unknown": "⚪"}
 
-LEVEL_LABELS = {"green": "Óptima", "yellow": "Media", "red": "Mínima"}
+LEVEL_LABELS = {
+    "green": "Empieza aquí",
+    "yellow": "Buen precio",
+    "red": "No bajes de aquí",
+}
 
 COVERAGE_LABELS = {
     "state": "estado",
     "padd": "PADD",
     "national": "nacional",
+    "lane": "lane",
     "unavailable": "no disponible",
 }
 
@@ -200,39 +204,22 @@ def _price_line(label: str, level: PriceLevel | None) -> str:
     return f"{LIGHT[label]} {LEVEL_LABELS[label]}: " + " · ".join(parts)
 
 
-def _ratios_label(multipliers: tuple[float, float, float]) -> str:
-    return " / ".join(f"{value:.2f}" for value in multipliers)
+def _rates_label(rates: tuple[float, float, float]) -> str:
+    return " / ".join(f"{value:.2f}" for value in rates)
 
 
-def _average_levels(
-    levels: list[PriceLevel],
-    others: list[PriceLevel],
-    total_miles: float | None,
-    loaded_miles: float | None,
-) -> list[PriceLevel]:
-    """Average both price sets per level and rebuild the rates from the total."""
-    by_label = {level.label: level for level in others}
-    averaged: list[PriceLevel] = []
-    for level in levels:
-        other = by_label.get(level.label)
-        totals = [
-            value
-            for value in (level.total_price, other.total_price if other else None)
-            if value is not None
-        ]
-        if not totals:
-            averaged.append(level)
-            continue
-        total = round(sum(totals) / len(totals), 2)
-        averaged.append(
-            PriceLevel(
-                label=level.label,
-                total_price=total,
-                rate_per_total_mile=round(total / total_miles, 2) if total_miles else None,
-                rate_per_loaded_mile=round(total / loaded_miles, 2) if loaded_miles else None,
-            )
+def _extras_line(response: AnalysisResponse) -> str:
+    calc = response.calculations
+    parts: list[str] = []
+    if calc.extra_stops:
+        parts.append(
+            f"{calc.extra_stops} parada(s) extra {_money(calc.extra_stops_cost)}"
         )
-    return averaged
+    if calc.liftgate_cost:
+        parts.append(f"liftgate {_money(calc.liftgate_cost)}")
+    if not parts:
+        return "Extras: ninguno"
+    return "Extras: " + " · ".join(parts) + f" · total {_money(calc.accessorial_total)}"
 
 
 def _diesel_line(response: AnalysisResponse) -> str:
@@ -246,6 +233,29 @@ def _diesel_line(response: AnalysisResponse) -> str:
         f"{_num(response.calculations.fuel_gallons, 'gal')} · "
         f"{_money(response.calculations.fuel_cost)}"
     )
+
+
+def _market_line(response: AnalysisResponse) -> str:
+    market = response.market
+    if not market.available:
+        return "n/d"
+    coverage = COVERAGE_LABELS.get(market.coverage, market.coverage)
+    parts = [f"cobertura {coverage}"]
+    if market.reference_rate_per_mile is not None:
+        parts.insert(0, f"referencia {_money(market.reference_rate_per_mile)}/mi")
+    if market.matched_lane and market.matched_lane.rate_per_mile is not None:
+        lane = " → ".join(
+            value
+            for value in (market.matched_lane.origin, market.matched_lane.destination)
+            if value
+        )
+        if lane:
+            parts.append(f"lane {lane} {_money(market.matched_lane.rate_per_mile)}/mi")
+    if market.headline:
+        parts.append(_clip(market.headline, 120))
+    if market.updated_at:
+        parts.append(f"actualizado {market.updated_at}")
+    return " · ".join(parts)
 
 
 def _tolls_line(response: AnalysisResponse) -> str:
@@ -305,7 +315,7 @@ def render_text(
     *,
     now: datetime | None = None,
     current_text: str | None = None,
-    price_multipliers: tuple[float, float, float] | None = None,
+    price_rates: tuple[float, float, float] | None = None,
 ) -> str:
     settings = get_settings()
     now = now or datetime.now(timezone.utc)
@@ -337,55 +347,29 @@ def render_text(
         f"Llegada estimada: {_eta(now, deadhead_hours, eta_state)}",
     ]
 
-    multipliers = price_multipliers or (
-        settings.green_multiplier,
-        settings.yellow_multiplier,
-        settings.red_multiplier,
+    rates = price_rates or (
+        settings.green_rate,
+        settings.yellow_rate,
+        settings.red_rate,
     )
     total_line = (
         f"Total: {_miles(calc.total_miles)} mi "
         f"(cargado {_miles(calc.loaded_miles)} + vacío {_miles(calc.deadhead_miles)})"
     )
-    if negotiation.basis == "market-anchored":
-        market_levels = [
-            level
-            for level in (negotiation.green, negotiation.yellow, negotiation.red)
-            if level is not None
-        ]
-        ratio_levels = cost_based_levels(
-            calc.cost_floor,
-            calc.total_miles,
-            calc.loaded_miles,
-            multipliers,
-        )
-        if market_levels and ratio_levels:
-            # Both sets are computed, but the message shows their average per level.
-            levels = _average_levels(
-                market_levels, ratio_levels, calc.total_miles, calc.loaded_miles
-            )
-            header = f"💵 PRECIOS POSIBLES (promedio mercado + ratios {_ratios_label(multipliers)})"
-        else:
-            levels = market_levels
-            header = "💵 PRECIOS POSIBLES (mercado)"
-        lines += ["", header, total_line]
-        if levels:
-            lines += [_price_line(level.label, level) for level in levels]
-        else:
-            lines += [_price_line(label, None) for label in ("green", "yellow", "red")]
-    else:
-        lines += [
-            "",
-            f"💵 PRECIOS POSIBLES (tus ratios: {_ratios_label(multipliers)})",
-            total_line,
-            _price_line("green", negotiation.green),
-            _price_line("yellow", negotiation.yellow),
-            _price_line("red", negotiation.red),
-        ]
+    lines += [
+        "",
+        f"💵 PRECIOS POSIBLES (tus rates: {_rates_label(rates)})",
+        total_line,
+        _price_line("green", negotiation.green),
+        _price_line("yellow", negotiation.yellow),
+        _price_line("red", negotiation.red),
+    ]
 
     lines += [
         "",
         "📊 ANÁLISIS DE CARGA",
         _diesel_line(response),
+        _extras_line(response),
         _tolls_line(response),
         _weight_line(response),
         _loaded_cost_line(response),
@@ -416,6 +400,8 @@ def render_text(
     full_route_link = _full_route_link(response)
     if full_route_link:
         lines.append(f"Ruta completa: {full_route_link}")
+
+    lines += ["", "📈 MERCADO (solo referencia, no entra en el cálculo)", _market_line(response)]
 
     if response.data_quality.failed_sources:
         failed = ", ".join(

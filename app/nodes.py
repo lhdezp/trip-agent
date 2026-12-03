@@ -341,7 +341,7 @@ async def fuel_market_node(state: AnalysisState) -> dict:
                 source="freight-data-watch",
                 status="failed" if market.error else "missing",
                 detail=market.error or "No hay datos de mercado disponibles.",
-                impact="Los precios sugeridos se basan solo en la heurística de costos.",
+                impact="El mercado es solo referencia visual y no entra en el cálculo de precios.",
             )
         )
     elif market.reference_rate_per_mile is None:
@@ -394,10 +394,8 @@ async def calculate_node(state: AnalysisState) -> dict:
         state["load"],
         state["routes"],
         state["fuel"],
-        state["mpg"],
         settings,
-        market_rate_per_mile=state["market"].reference_rate_per_mile,
-        price_multipliers=state.get("price_multipliers"),
+        price_rates=state.get("price_rates"),
         fixed_cost_per_mile=state.get("fixed_cost_per_mile"),
     )
     return {"calculations": calculations}
@@ -545,11 +543,7 @@ async def analyze_node(state: AnalysisState) -> dict:
         ),
         rationale=draft.negotiation.rationale,
         broker_phrases=draft.negotiation.broker_phrases,
-        basis=(
-            "market-anchored"
-            if state["market"].reference_rate_per_mile
-            else "cost-based heuristic"
-        ),
+        basis="rate-based",
     )
 
     response = AnalysisResponse(
@@ -591,7 +585,7 @@ async def render_node(state: AnalysisState) -> dict:
                 response,
                 now=datetime.now(timezone.utc),
                 current_text=current_location.get("text"),
-                price_multipliers=state.get("price_multipliers"),
+                price_rates=state.get("price_rates"),
             )
         }
     return {"output": response.model_dump(mode="json")}
