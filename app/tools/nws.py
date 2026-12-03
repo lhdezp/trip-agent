@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from app.config import Settings
@@ -9,6 +10,7 @@ logger = logging.getLogger("trip_agent.nws")
 NWS_URL = "https://api.weather.gov/alerts/active"
 SEVERITY_RANK = {"Extreme": 0, "Severe": 1, "Moderate": 2, "Minor": 3, "Unknown": 4}
 MAX_ALERTS = 8
+MAX_CONCURRENT_POINTS = 4
 
 
 def _headers(settings: Settings) -> dict:
@@ -16,6 +18,26 @@ def _headers(settings: Settings) -> dict:
         "User-Agent": settings.nws_user_agent,
         "Accept": "application/geo+json",
     }
+
+
+async def _point_alerts(
+    point: Coordinates,
+    label: str,
+    settings: Settings,
+    semaphore: asyncio.Semaphore,
+) -> tuple[str, list, str | None]:
+    async with semaphore:
+        try:
+            payload = await request_json(
+                "GET",
+                NWS_URL,
+                params={"point": f"{point.lat},{point.lon}"},
+                headers=_headers(settings),
+                timeout=settings.http_timeout_seconds,
+            )
+        except ProviderError as exc:
+            return label, [], str(exc)
+    return label, payload.get("features") or [], None
 
 
 async def active_alerts(
@@ -32,22 +54,24 @@ async def active_alerts(
     errors: list[str] = []
     checked = 0
 
-    for index, point in enumerate(points):
-        label = labels[index] if index < len(labels) else f"point {index + 1}"
-        try:
-            payload = await request_json(
-                "GET",
-                NWS_URL,
-                params={"point": f"{point.lat},{point.lon}"},
-                headers=_headers(settings),
-                timeout=settings.http_timeout_seconds,
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_POINTS)
+    results = await asyncio.gather(
+        *(
+            _point_alerts(
+                point,
+                labels[index] if index < len(labels) else f"point {index + 1}",
+                settings,
+                semaphore,
             )
-            checked += 1
-        except ProviderError as exc:
-            errors.append(f"{label}: {exc}")
-            continue
+            for index, point in enumerate(points)
+        )
+    )
 
-        features = payload.get("features") or []
+    for label, features, error in results:
+        if error is not None:
+            errors.append(f"{label}: {error}")
+            continue
+        checked += 1
         for feature in features:
             properties = (feature or {}).get("properties") or {}
             alert_id = str(properties.get("id") or properties.get("event") or "")

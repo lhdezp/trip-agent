@@ -56,6 +56,11 @@ const LEVELS = {
   yellow: { label: "Buen precio", tone: "yellow" },
   red: { label: "No bajes de aquí", tone: "red" },
 };
+const POSTED_LEVEL = {
+  green: { label: "Verde", tone: "green" },
+  yellow: { label: "Amarillo", tone: "yellow" },
+  red: { label: "Rojo", tone: "red" },
+};
 const COVERAGE = {
   state: "Estado",
   padd: "PADD",
@@ -394,6 +399,7 @@ function renderHero(data) {
       { class: "hero-stats" },
       stat("Pedido recomendado", money(recommendedAsk)),
       stat("Tarifa publicada", money(calc.posted_rate)),
+      stat("Nivel de la oferta", POSTED_LEVEL[calc.posted_level]?.label || "n/d"),
       stat("Margen vs. costo", money(calc.margin_vs_cost)),
     ),
   );
@@ -491,7 +497,12 @@ function renderNegotiation(data) {
         { class: "price-details" },
         detail("$/mi total", rpm(level?.rate_per_total_mile)),
         detail("$/mi cargado", rpm(level?.rate_per_loaded_mile)),
+        detail("Chofer", money(level?.driver_pay)),
+        detail("Neto dueño", money(level?.owner_net)),
       ),
+      level?.owner_net_note
+        ? el("p", { class: "hint", text: level.owner_net_note })
+        : null,
     );
   });
   const phrases = (neg.broker_phrases || []).map((phrase) =>
@@ -749,6 +760,7 @@ function renderLoad(data) {
     ? money(load.posted_rate)
     : money(calc.posted_rate);
   const missing = load.missing_fields || [];
+  const evidence = load.evidence || [];
   return card(
     "Datos de la carga",
     el(
@@ -769,6 +781,22 @@ function renderLoad(data) {
     ),
     stops.length
       ? el("div", { class: "subsection" }, el("h3", { text: "Paradas" }), el("div", { class: "stops" }, ...stops.map(stopItem)))
+      : null,
+    evidence.length
+      ? el(
+          "details",
+          { class: "details" },
+          el("summary", { text: "Evidencia de la captura" }),
+          el(
+            "ul",
+            { class: "plain-list" },
+            ...evidence.map((item) =>
+              el("li", {
+                text: `${String(item.field).replace(/[._]/g, " ")}: “${item.quote}”`,
+              }),
+            ),
+          ),
+        )
       : null,
     load.notes ? el("p", { class: "note", text: load.notes }) : null,
     missing.length

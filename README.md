@@ -13,6 +13,7 @@ traffic light and data quality.
 - Freight Data Watch for market context
 - NWS for active weather alerts
 - FastAPI (REST) and aiogram (Telegram)
+- SQLite (standard library) for analysis history
 
 ## Setup
 
@@ -52,10 +53,12 @@ not need a build step.
 4. Run the analysis and review the structured report.
 
 Fuel is estimated with a fixed 5 MPG. Prices are computed as
-`rate × total miles + accessorials`, where the default rates are $2.50 (green),
-$2.25 (yellow) and $2.00 (red) per total mile, plus $75 per extra stop and $100
-for liftgate. Market data is displayed for context only and is not used in the
-price calculation.
+`round5(rate × total miles) + accessorials`, where the default rates are $2.50
+(green), $2.25 (yellow) and $2.00 (red) per total mile, plus $75 per extra stop
+and $100 for liftgate. Each level also reports the driver share (30% of the
+price) and the owner net (price − driver share − cost floor); the net is `null`
+when no diesel price is available. Market data is displayed for context only and
+is not used in the price calculation.
 
 The login sets a signed `HttpOnly` cookie valid for 7 days. It is stateless: the
 server signs the expiry with a key derived from `API_SECRET`, so changing the secret
@@ -94,6 +97,11 @@ side by side.
 `location` also accepts `{"lat": 32.77, "lon": -96.79}`. Alternatively send a raw
 `image/*` body with a `?location=Dallas,TX` query parameter.
 
+Every `/analyze` response includes an `analysis_id` (or `null` if persistence
+failed). `GET /history?limit=20` lists recent stored analyses and
+`GET /analyses/{id}` returns the full stored response. Only the structured
+result and the input location are stored, never the screenshot.
+
 `GET /health` reports which providers are configured. `GET /info` lists the available
 endpoints and the UI/login paths.
 
@@ -101,13 +109,13 @@ endpoints and the UI/login paths.
 
 Send the screenshot, then `/location Dallas, TX` (or share the location
 attachment). The analysis is sent automatically once all inputs are available.
-Fuel uses a fixed 5 MPG, so there is no per-chat MPG setting. Use `/setrates`
-(alias `/setprices`) to change the per-mile rates and `/setcost` for the fixed
-operating cost.
+Fuel uses a fixed 5 MPG and the per-mile rates come from the environment, so the
+bot exposes no pricing commands. Commands: `/location`, `/reset`, `/reset all`
+and `/help`.
 
 ## Pipeline
 
-`extract -> geocode -> routes -> fuel_market -> weather -> calculate -> analyze -> render`
+`extract -> geocode -> routes -> fuel_market -> weather -> calculate -> analyze -> persist -> render`
 
 Every node delegates external calls to `app/tools/*` and the numeric work to
 `app/tools/calc.py`. Gemini never produces the numbers: it only interprets data and
@@ -120,4 +128,4 @@ response that the REST API returns.
 - Haversine distances are flagged as approximate and never presented as road distance.
 - EIA state coverage falls back to PADD or national data, and the real coverage is reported.
 - Freight Data Watch lane matching is best effort; unmatched data is reported as national context.
-- `DATABASE_URL` is ignored: this version does not persist analyses.
+- Analyses are stored in SQLite; screenshots are not kept.

@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
+from app import db
 from app.auth import (
     LOGIN_THROTTLE,
     SESSION_COOKIE_NAME,
@@ -195,6 +196,8 @@ async def info() -> dict:
         "endpoints": {
             "POST /analyze": "JSON body with images_base64 and location",
             "POST /analyze (image/*)": "Raw image body with ?location= query param",
+            "GET /history": "Recent stored analyses (limit query param)",
+            "GET /analyses/{id}": "Full stored analysis by id",
             "GET /health": "Provider configuration status",
             "GET /info": "This endpoint index",
         },
@@ -217,6 +220,24 @@ async def health() -> dict:
         "max_images": settings.max_images_per_analysis,
         "api_auth": bool(settings.api_secret),
     }
+
+
+@app.get("/history")
+async def history(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    _authorize(request)
+    return {"analyses": await db.list_analyses(limit)}
+
+
+@app.get("/analyses/{analysis_id}")
+async def analysis_detail(request: Request, analysis_id: str) -> dict:
+    _authorize(request)
+    item = await db.get_analysis(analysis_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    return item
 
 
 @app.post("/analyze")

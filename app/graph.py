@@ -9,6 +9,7 @@ from app.nodes import (
     extract_node,
     fuel_market_node,
     geocode_node,
+    persist_node,
     render_node,
     routes_node,
     weather_node,
@@ -30,6 +31,7 @@ def build_graph():
     graph.add_node("weather", weather_node)
     graph.add_node("calculate", calculate_node)
     graph.add_node("analyze", analyze_node)
+    graph.add_node("persist", persist_node)
     graph.add_node("render", render_node)
 
     graph.add_edge(START, "extract")
@@ -40,10 +42,11 @@ def build_graph():
         ("fuel_market", "weather"),
         ("weather", "calculate"),
         ("calculate", "analyze"),
+        ("analyze", "persist"),
     ]
     for current, following in steps:
         graph.add_conditional_edges(current, _guard, {"go": following, "stop": END})
-    graph.add_edge("analyze", "render")
+    graph.add_edge("persist", "render")
     graph.add_edge("render", END)
     return graph.compile()
 
@@ -57,8 +60,6 @@ async def run_analysis(
     images: list[bytes],
     image_mime_types: list[str],
     current_location: LocationInput,
-    price_rates: tuple[float, float, float] | None = None,
-    fixed_cost_per_mile: float | None = None,
 ) -> AnalysisState:
     initial: AnalysisState = {
         "interface": interface,
@@ -68,10 +69,6 @@ async def run_analysis(
         "issues": [],
         "error": None,
     }
-    if price_rates is not None:
-        initial["price_rates"] = price_rates
-    if fixed_cost_per_mile is not None:
-        initial["fixed_cost_per_mile"] = fixed_cost_per_mile
     logger.info(
         "run_analysis: interface=%s images=%d location=%s",
         interface,

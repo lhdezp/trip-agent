@@ -31,6 +31,10 @@ Rules:
 - liftgate and pallet_jack must be true or false only when explicitly shown, otherwise null.
 - notes must contain relevant conditions that do not fit other fields (appointment required,
   no-touch freight, hazmat, temperature control, etc.).
+- For every numeric field and every stop field you fill, add an item to evidence with the
+  field name and the literal text you read it from (for example field "loaded_miles",
+  quote "865 mi"). If you cannot quote the source text, leave the value null and list the
+  field in missing_fields.
 """
 
 ANALYSIS_SYSTEM_PROMPT = """Eres un analista de cargas para transportistas de camión en EE. UU.

@@ -12,6 +12,7 @@ GEOCODE_URL = "https://api.geoapify.com/v1/geocode/search"
 REVERSE_URL = "https://api.geoapify.com/v1/geocode/reverse"
 ROUTING_URL = "https://api.geoapify.com/v1/routing"
 EARTH_RADIUS_MILES = 3958.7613
+WEATHER_SAMPLE_POINTS = 6
 
 
 def haversine_miles(a: Coordinates, b: Coordinates) -> float:
@@ -196,10 +197,15 @@ def _sample_points(geometry: object) -> list[Coordinates]:
         coords = _as_point(part)
         if coords is not None:
             flat.append(coords)
-    if len(flat) < 3:
+    if len(flat) < 2:
         return flat
-    indexes = [0, len(flat) // 2, len(flat) - 1]
-    return [flat[i] for i in indexes]
+    count = min(WEATHER_SAMPLE_POINTS, len(flat))
+    if count == len(flat):
+        return flat
+    indexes = sorted(
+        {round(index * (len(flat) - 1) / (count - 1)) for index in range(count)}
+    )
+    return [flat[index] for index in indexes]
 
 
 async def road_route(

@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timedelta, timezone
 
 from app.config import Settings
@@ -9,6 +10,15 @@ from app.models import (
     RouteSegment,
     RoutesResult,
 )
+
+
+# Share of the asking price the driver keeps.
+DRIVER_SHARE = 0.30
+
+
+def round5(value: float) -> float:
+    """Round to the nearest multiple of 5, halves up (broker convention)."""
+    return math.floor(value / 5 + 0.5) * 5
 
 
 def weight_class(weight_lbs: float | None) -> str:
@@ -44,19 +54,21 @@ def _build_levels(
     green_rpm: float,
     yellow_rpm: float,
     red_rpm: float,
-    break_even: float,
     total_miles: float,
     loaded_miles: float | None,
     accessorial_total: float = 0.0,
+    cost_floor: float | None = None,
 ) -> list[PriceLevel]:
-    # Keep the three levels ordered and never below the calculated cost floor.
-    red_rpm = max(red_rpm, break_even)
-    yellow_rpm = max(yellow_rpm, red_rpm)
-    green_rpm = max(green_rpm, yellow_rpm)
-
     levels: list[PriceLevel] = []
     for label, rpm in (("green", green_rpm), ("yellow", yellow_rpm), ("red", red_rpm)):
-        total = round(rpm * total_miles + accessorial_total, 2)
+        total = round(round5(rpm * total_miles) + accessorial_total, 2)
+        driver_pay = round(total * DRIVER_SHARE, 2)
+        owner_net = None
+        owner_net_note = None
+        if cost_floor is not None:
+            owner_net = round(total - driver_pay - cost_floor, 2)
+        else:
+            owner_net_note = "Sin precio de diésel no se puede calcular el neto."
         loaded_rpm = round(total / loaded_miles, 2) if loaded_miles else None
         levels.append(
             PriceLevel(
@@ -64,6 +76,9 @@ def _build_levels(
                 total_price=total,
                 rate_per_total_mile=round(total / total_miles, 2),
                 rate_per_loaded_mile=loaded_rpm,
+                driver_pay=driver_pay,
+                owner_net=owner_net,
+                owner_net_note=owner_net_note,
             )
         )
     return levels
@@ -93,27 +108,32 @@ def _price_levels(
     loaded_miles: float | None,
     settings: Settings,
     accessorial_total: float = 0.0,
-    rates: tuple[float, float, float] | None = None,
 ) -> tuple[list[PriceLevel], float | None]:
-    if cost_floor is None or not total_miles:
+    if not total_miles:
         return [], None
 
-    break_even = cost_floor / total_miles
-    values = rates or (
+    green_rpm, yellow_rpm, red_rpm = (
         settings.green_rate,
         settings.yellow_rate,
         settings.red_rate,
     )
-    green_rpm, yellow_rpm, red_rpm = values
+
+    # The cost floor is a safety net, not a requirement: without diesel prices
+    # the levels still show, but the floor cannot be enforced.
+    if cost_floor is not None:
+        break_even = cost_floor / total_miles
+        red_rpm = max(red_rpm, break_even)
+        yellow_rpm = max(yellow_rpm, red_rpm)
+        green_rpm = max(green_rpm, yellow_rpm)
 
     levels = _build_levels(
         green_rpm,
         yellow_rpm,
         red_rpm,
-        break_even,
         total_miles,
         loaded_miles,
         accessorial_total,
+        cost_floor,
     )
     return levels, levels[1].total_price
 
@@ -142,8 +162,6 @@ def build_calculations(
     routes: RoutesResult,
     fuel: FuelResult,
     settings: Settings,
-    price_rates: tuple[float, float, float] | None = None,
-    fixed_cost_per_mile: float | None = None,
     now: datetime | None = None,
 ) -> Calculations:
     now = now or datetime.now(timezone.utc)
@@ -155,10 +173,7 @@ def build_calculations(
         f"Se usa un rendimiento fijo de {mpg:g} MPG para estimar el combustible."
     )
 
-    fixed_cost = (
-        settings.fixed_cost_per_mile if fixed_cost_per_mile is None else fixed_cost_per_mile
-    )
-    fixed_cost = max(fixed_cost, 0.0)
+    fixed_cost = max(settings.fixed_cost_per_mile, 0.0)
 
     deadhead_miles = routes.deadhead.distance_miles
     loaded_miles = routes.loaded.distance_miles
@@ -205,6 +220,10 @@ def build_calculations(
         )
     if cost_floor is not None and toll_present:
         assumptions.append("El costo de peajes queda excluido del piso de costo.")
+    if cost_floor is None:
+        assumptions.append(
+            "Sin precio de diésel no se aplica el piso de costo ni se calcula el neto del dueño."
+        )
 
     break_even_rpm = None
     if cost_floor is not None and total_miles:
@@ -240,8 +259,19 @@ def build_calculations(
         loaded_miles,
         settings,
         accessorial_total=accessorial_total,
-        rates=price_rates,
     )
+
+    posted_level = None
+    if posted_rate is not None and len(levels) == 3:
+        green_total = levels[0].total_price
+        yellow_total = levels[1].total_price
+        if green_total is not None and yellow_total is not None:
+            if posted_rate >= green_total:
+                posted_level = "green"
+            elif posted_rate >= yellow_total:
+                posted_level = "yellow"
+            else:
+                posted_level = "red"
 
     appointment_status = "unknown"
     appointment_notes: list[str] = []
@@ -302,6 +332,7 @@ def build_calculations(
         posted_rate=posted_rate,
         posted_rpm_total=posted_rpm_total,
         posted_rpm_loaded=posted_rpm_loaded,
+        posted_level=posted_level,  # type: ignore[arg-type]
         margin_vs_cost=margin,
         weight_class=weight_class(load.weight_lbs),  # type: ignore[arg-type]
         price_levels=levels,

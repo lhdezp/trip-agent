@@ -103,9 +103,6 @@ STATE_ZONES = {
 WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
-# Share of the asking price the driver keeps as margin.
-PROFIT_SHARE = 0.30
-
 
 def _money(value: float | None) -> str:
     if value is None:
@@ -200,7 +197,7 @@ def _price_line(label: str, level: PriceLevel | None) -> str:
         parts.append(f"{_money(level.rate_per_total_mile)}/mi")
     if level.rate_per_loaded_mile is not None:
         parts.append(f"{_money(level.rate_per_loaded_mile)}/mi cargado")
-    parts.append(f"ganancia 30% {_money(round(level.total_price * PROFIT_SHARE, 2))}")
+    parts.append(f"chofer {_money(level.driver_pay)}")
     return f"{LIGHT[label]} {LEVEL_LABELS[label]}: " + " · ".join(parts)
 
 
@@ -315,7 +312,6 @@ def render_text(
     *,
     now: datetime | None = None,
     current_text: str | None = None,
-    price_rates: tuple[float, float, float] | None = None,
 ) -> str:
     settings = get_settings()
     now = now or datetime.now(timezone.utc)
@@ -347,7 +343,7 @@ def render_text(
         f"Llegada estimada: {_eta(now, deadhead_hours, eta_state)}",
     ]
 
-    rates = price_rates or (
+    rates = (
         settings.green_rate,
         settings.yellow_rate,
         settings.red_rate,
@@ -358,7 +354,7 @@ def render_text(
     )
     lines += [
         "",
-        f"💵 PRECIOS POSIBLES (tus rates: {_rates_label(rates)})",
+        f"💵 PRECIOS POSIBLES (rates fijos: {_rates_label(rates)})",
         total_line,
         _price_line("green", negotiation.green),
         _price_line("yellow", negotiation.yellow),

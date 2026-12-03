@@ -43,11 +43,11 @@ class Settings(BaseSettings):
     # (e.g. the static UI hosted on Vercel). Empty disables CORS.
     allowed_origins: str = ""
 
-    # Telegram session state (global price rates and operating cost).
-    state_path: str = "data/telegram_state.json"
+    # SQLite file for finished analyses.
+    database_path: str = "data/analyses.db"
 
-    # Negotiation rates in USD per total mile. Prices are rate x total miles,
-    # and flat accessorials are added on top of each level.
+    # Negotiation rates in USD per total mile. Each level is
+    # round5(rate x total miles) plus flat accessorials.
     green_rate: float = 2.50
     yellow_rate: float = 2.25
     red_rate: float = 2.00

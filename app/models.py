@@ -18,6 +18,11 @@ class Stop(BaseModel):
     notes: str | None = None
 
 
+class Evidence(BaseModel):
+    field: str
+    quote: str
+
+
 class LoadData(BaseModel):
     stops: list[Stop] = Field(default_factory=list)
     loaded_miles: float | None = None
@@ -37,6 +42,8 @@ class LoadData(BaseModel):
     post_id: str | None = None
     notes: str | None = None
     missing_fields: list[str] = Field(default_factory=list)
+    # Literal text each extracted value was read from.
+    evidence: list[Evidence] = Field(default_factory=list)
 
 
 class LocationInput(BaseModel):
@@ -139,6 +146,9 @@ class PriceLevel(BaseModel):
     total_price: float | None = None
     rate_per_total_mile: float | None = None
     rate_per_loaded_mile: float | None = None
+    driver_pay: float | None = None
+    owner_net: float | None = None
+    owner_net_note: str | None = None
 
 
 class Calculations(BaseModel):
@@ -161,6 +171,7 @@ class Calculations(BaseModel):
     posted_rate: float | None = None
     posted_rpm_total: float | None = None
     posted_rpm_loaded: float | None = None
+    posted_level: Literal["green", "yellow", "red"] | None = None
     margin_vs_cost: float | None = None
     weight_class: Literal["light", "normal", "heavy", "unknown"] = "unknown"
     price_levels: list[PriceLevel] = Field(default_factory=list)
@@ -235,6 +246,7 @@ class WeatherTraffic(BaseModel):
 
 class AnalysisResponse(BaseModel):
     interface: Literal["rest", "telegram"]
+    analysis_id: str | None = None
     load: LoadData
     geocoding: list[GeocodedLocation] = Field(default_factory=list)
     routes: RoutesResult
@@ -255,8 +267,6 @@ class AnalysisState(TypedDict, total=False):
     interface: str
     images: list[bytes]
     image_mime_types: list[str]
-    price_rates: tuple[float, float, float]
-    fixed_cost_per_mile: float
     current_location: dict
     load: LoadData
     current: GeocodedLocation

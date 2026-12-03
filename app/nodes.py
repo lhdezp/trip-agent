@@ -1,7 +1,10 @@
 import asyncio
+import json
 import logging
+import uuid
 from datetime import datetime, timezone
 
+from app import db
 from app.config import get_settings
 from app.models import (
     AnalysisDraft,
@@ -395,8 +398,6 @@ async def calculate_node(state: AnalysisState) -> dict:
         state["routes"],
         state["fuel"],
         settings,
-        price_rates=state.get("price_rates"),
-        fixed_cost_per_mile=state.get("fixed_cost_per_mile"),
     )
     return {"calculations": calculations}
 
@@ -576,6 +577,29 @@ async def analyze_node(state: AnalysisState) -> dict:
     }
 
 
+async def persist_node(state: AnalysisState) -> dict:
+    response = state.get("response")
+    if response is None:
+        return {}
+
+    analysis_id = uuid.uuid4().hex
+    saved = response.model_copy(update={"analysis_id": analysis_id})
+    settings = get_settings()
+    try:
+        await db.save_analysis(
+            analysis_id,
+            interface=state.get("interface", "rest"),
+            location=json.dumps(state.get("current_location") or {}, ensure_ascii=False),
+            model=settings.gemini_model,
+            response=saved,
+        )
+    except Exception:  # persistence must not break the analysis
+        logger.exception("persist: failed to store the analysis")
+        return {"response": response.model_copy(update={"analysis_id": None})}
+
+    return {"response": saved}
+
+
 async def render_node(state: AnalysisState) -> dict:
     response = state["response"]
     if state.get("interface") == "telegram":
@@ -585,7 +609,6 @@ async def render_node(state: AnalysisState) -> dict:
                 response,
                 now=datetime.now(timezone.utc),
                 current_text=current_location.get("text"),
-                price_rates=state.get("price_rates"),
             )
         }
     return {"output": response.model_dump(mode="json")}
