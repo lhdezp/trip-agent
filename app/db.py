@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS analyses (
     posted_rate REAL,
     recommended_ask REAL,
     total_miles REAL,
+    offered_price REAL,
     response_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_analyses_created_at ON analyses (created_at DESC);
@@ -39,6 +40,13 @@ def _connect() -> sqlite3.Connection:
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     connection.executescript(_SCHEMA)
+    # Additive migration for databases created before offered_price existed.
+    columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(analyses)")
+    }
+    if "offered_price" not in columns:
+        connection.execute("ALTER TABLE analyses ADD COLUMN offered_price REAL")
+        connection.commit()
     return connection
 
 
@@ -51,6 +59,7 @@ def _save_sync(
     posted_rate: float | None,
     recommended_ask: float | None,
     total_miles: float | None,
+    offered_price: float | None,
     response_json: str,
 ) -> None:
     connection = _connect()
@@ -58,8 +67,8 @@ def _save_sync(
         with connection:
             connection.execute(
                 "INSERT INTO analyses (id, created_at, interface, location, model, "
-                "posted_rate, recommended_ask, total_miles, response_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "posted_rate, recommended_ask, total_miles, offered_price, response_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     analysis_id,
                     created_at,
@@ -69,6 +78,7 @@ def _save_sync(
                     posted_rate,
                     recommended_ask,
                     total_miles,
+                    offered_price,
                     response_json,
                 ),
             )
@@ -81,7 +91,7 @@ def _list_sync(limit: int) -> list[dict]:
     try:
         rows = connection.execute(
             "SELECT id, created_at, interface, location, model, posted_rate, "
-            "recommended_ask, total_miles FROM analyses "
+            "recommended_ask, total_miles, offered_price FROM analyses "
             "ORDER BY created_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -132,6 +142,7 @@ async def save_analysis(
         calculations.posted_rate,
         response.negotiation.recommended_ask,
         calculations.total_miles,
+        response.offered_price,
         response.model_dump_json(),
     )
 

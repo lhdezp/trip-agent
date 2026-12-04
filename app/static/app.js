@@ -128,6 +128,32 @@ function durationText(seconds) {
     : "n/d";
 }
 
+function hoursText(hours) {
+  if (!isFiniteNumber(hours)) return "n/d";
+  const totalMinutes = Math.round(Number(hours) * 60);
+  const wholeHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (wholeHours <= 0) return `${minutes} min`;
+  return minutes ? `${wholeHours} h ${minutes} min` : `${wholeHours} h`;
+}
+
+function dateTimeText(value) {
+  if (!value) return "n/d";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "n/d";
+  return date.toLocaleString("es-US", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function percentText(value) {
+  return isFiniteNumber(value) ? `${Math.round(Number(value) * 100)}%` : "n/d";
+}
+
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -401,6 +427,8 @@ function renderHero(data) {
       stat("Tarifa publicada", money(calc.posted_rate)),
       stat("Nivel de la oferta", POSTED_LEVEL[calc.posted_level]?.label || "n/d"),
       stat("Margen vs. costo", money(calc.margin_vs_cost)),
+      stat("Al pick up", hoursText(calc.deadhead_hours)),
+      stat("Llegada estimada", dateTimeText(calc.arrival_at)),
     ),
   );
 }
@@ -415,6 +443,8 @@ function renderMetrics(data) {
       metric("Millas totales", miles(calc.total_miles)),
       metric("Cargadas", miles(calc.loaded_miles)),
       metric("Vacías", miles(calc.deadhead_miles)),
+      metric("% cargado", percentText(calc.loaded_share)),
+      metric("Al pick up", hoursText(calc.deadhead_hours)),
       metric("$/mi total", rpm(calc.posted_rpm_total)),
       metric("$/mi cargado", rpm(calc.posted_rpm_loaded)),
       metric("Break-even $/mi", rpm(calc.break_even_rpm_total)),
@@ -470,6 +500,7 @@ function renderRoute(data) {
 
 function renderNegotiation(data) {
   const neg = data.negotiation || {};
+  const calc = data.calculations || {};
   const levels = ["green", "yellow", "red"].map((key) => {
     const level = neg[key];
     const meta = LEVELS[key];
@@ -505,14 +536,17 @@ function renderNegotiation(data) {
         : null,
     );
   });
-  const phrases = (neg.broker_phrases || []).map((phrase) =>
-    el(
+  const phrases = (neg.broker_phrases || []).map((phrase) => {
+    const en = typeof phrase === "string" ? phrase : phrase.en || "";
+    const es = typeof phrase === "string" ? "" : phrase.es || "";
+    return el(
       "li",
       { class: "phrase" },
-      el("p", { text: `"${phrase}"` }),
-      copyButton(phrase),
-    ),
-  );
+      el("p", { text: `"${en}"` }),
+      es ? el("p", { class: "hint", text: es }) : null,
+      copyButton(en || es),
+    );
+  });
   const basis =
     neg.basis === "rate-based"
       ? "Rates por milla + extras"
@@ -521,6 +555,12 @@ function renderNegotiation(data) {
     "Precios y negociación",
     el("p", { class: "hint", text: `Base: ${basis}` }),
     el("div", { class: "price-grid" }, ...levels),
+    calc.below_minimum
+      ? el("p", {
+          class: "hint",
+          text: "La tarifa publicada está por debajo de tu mínimo (nivel rojo).",
+        })
+      : null,
     neg.rationale?.length
       ? el(
           "div",
@@ -559,11 +599,14 @@ function renderCosts(data) {
       metric("Diésel", diesel),
       metric("Galones", number(calc.fuel_gallons, 2)),
       metric("Costo combustible", money(calc.fuel_cost)),
+      metric("Diésel $/mi", rpm(calc.fuel_cost_per_mile)),
       metric("Paradas extra", number(calc.extra_stops, 0)),
       metric("Cargo por paradas", money(calc.extra_stops_cost)),
       metric("Cargo liftgate", money(calc.liftgate_cost)),
+      metric("Recargo pesado", money(calc.heavy_surcharge)),
+      metric("Recargo directo", money(calc.direct_surcharge)),
       metric("Extras total", money(calc.accessorial_total)),
-      metric("Peajes", tollText(calc.toll_present)),
+      metric("Peajes", calc.toll_cost_note || tollText(calc.toll_present)),
       metric("Peso", weightText(load, calc)),
       metric("Tránsito cargado", transitText(calc)),
       metric("Piso de costo", money(calc.cost_floor)),
@@ -573,6 +616,7 @@ function renderCosts(data) {
       class: "hint",
       text: `Cobertura de diésel: ${coverage}${period}`,
     }),
+    el("p", { class: "hint", text: `Calculado: ${dateTimeText(calc.computed_at)}` }),
     fuel.error
       ? el("p", { class: "hint", text: `Diésel: ${fuel.error}` })
       : null,

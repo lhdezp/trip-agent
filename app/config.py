@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     extra_stop_fee: float = 75.0
     liftgate_fee: float = 100.0
 
+    # Conditional surcharges folded into every price level.
+    heavy_surcharge_per_mile: float = 0.10
+    direct_fee: float = 50.0
+
     # Fixed operating cost per mile (driver, maintenance, insurance, truck).
     # Added to the diesel cost to build the cost floor. Zero keeps the old behavior.
     fixed_cost_per_mile: float = 0.0

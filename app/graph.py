@@ -60,6 +60,7 @@ async def run_analysis(
     images: list[bytes],
     image_mime_types: list[str],
     current_location: LocationInput,
+    offered_price: float | None = None,
 ) -> AnalysisState:
     initial: AnalysisState = {
         "interface": interface,
@@ -69,6 +70,8 @@ async def run_analysis(
         "issues": [],
         "error": None,
     }
+    if offered_price is not None:
+        initial["offered_price"] = offered_price
     logger.info(
         "run_analysis: interface=%s images=%d location=%s",
         interface,

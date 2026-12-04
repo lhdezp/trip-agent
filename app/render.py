@@ -373,7 +373,9 @@ def render_text(
 
     lines += ["", "🗣 QUÉ DECIR AL BROKER"]
     if negotiation.broker_phrases:
-        lines += [f'• "{_clip(phrase, 220)}"' for phrase in negotiation.broker_phrases[:5]]
+        lines += [
+            f'• "{_clip(phrase.es, 220)}"' for phrase in negotiation.broker_phrases[:5]
+        ]
     else:
         lines.append("Sin frases disponibles.")
 

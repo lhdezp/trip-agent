@@ -547,8 +547,17 @@ async def analyze_node(state: AnalysisState) -> dict:
         basis="rate-based",
     )
 
+    offered_price = state.get("offered_price")
+    offered_rpm_total = (
+        round(offered_price / calculations.total_miles, 2)
+        if offered_price is not None and calculations.total_miles
+        else None
+    )
+
     response = AnalysisResponse(
         interface=state.get("interface", "rest"),  # type: ignore[arg-type]
+        offered_price=offered_price,
+        offered_rpm_total=offered_rpm_total,
         load=state["load"],
         geocoding=[GeocodedLocation.model_validate(item) for item in state.get("geocoding") or []],
         routes=state["routes"],

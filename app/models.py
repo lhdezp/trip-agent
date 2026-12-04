@@ -23,6 +23,11 @@ class Evidence(BaseModel):
     quote: str
 
 
+class BrokerPhrase(BaseModel):
+    en: str
+    es: str
+
+
 class LoadData(BaseModel):
     stops: list[Stop] = Field(default_factory=list)
     loaded_miles: float | None = None
@@ -153,18 +158,27 @@ class PriceLevel(BaseModel):
 
 class Calculations(BaseModel):
     mpg: float
+    computed_at: str | None = None
     deadhead_miles: float | None = None
     loaded_miles: float | None = None
     total_miles: float | None = None
+    loaded_share: float | None = None
+    deadhead_hours: float | None = None
+    arrival_at: str | None = None
     transit_hours: float | None = None
     transit_hours_basis: Literal["road", "estimated", "unavailable"] = "unavailable"
     fuel_gallons: float | None = None
     fuel_cost: float | None = None
+    fuel_cost_per_mile: float | None = None
     toll_cost: float | None = None
     toll_present: bool | None = None
+    toll_cost_note: str | None = None
     extra_stops: int = 0
     extra_stops_cost: float | None = None
     liftgate_cost: float | None = None
+    heavy_surcharge: float | None = None
+    direct_surcharge: float | None = None
+    surcharge_total: float | None = None
     accessorial_total: float | None = None
     cost_floor: float | None = None
     break_even_rpm_total: float | None = None
@@ -172,6 +186,7 @@ class Calculations(BaseModel):
     posted_rpm_total: float | None = None
     posted_rpm_loaded: float | None = None
     posted_level: Literal["green", "yellow", "red"] | None = None
+    below_minimum: bool | None = None
     margin_vs_cost: float | None = None
     weight_class: Literal["light", "normal", "heavy", "unknown"] = "unknown"
     price_levels: list[PriceLevel] = Field(default_factory=list)
@@ -204,7 +219,7 @@ class DataQuality(BaseModel):
 class NegotiationDraft(BaseModel):
     recommended_level: Literal["green", "yellow", "red"]
     rationale: list[str]
-    broker_phrases: list[str]
+    broker_phrases: list[BrokerPhrase]
 
 
 class TrafficLightDraft(BaseModel):
@@ -233,7 +248,7 @@ class Negotiation(BaseModel):
     recommended_level: Literal["green", "yellow", "red"] | None = None
     recommended_ask: float | None = None
     rationale: list[str] = Field(default_factory=list)
-    broker_phrases: list[str] = Field(default_factory=list)
+    broker_phrases: list[BrokerPhrase] = Field(default_factory=list)
     basis: str = "rate-based"
 
 
@@ -247,6 +262,9 @@ class WeatherTraffic(BaseModel):
 class AnalysisResponse(BaseModel):
     interface: Literal["rest", "telegram"]
     analysis_id: str | None = None
+    # Price the user chose to offer, when supplied with the request.
+    offered_price: float | None = None
+    offered_rpm_total: float | None = None
     load: LoadData
     geocoding: list[GeocodedLocation] = Field(default_factory=list)
     routes: RoutesResult
@@ -268,6 +286,7 @@ class AnalysisState(TypedDict, total=False):
     images: list[bytes]
     image_mime_types: list[str]
     current_location: dict
+    offered_price: float
     load: LoadData
     current: GeocodedLocation
     origin: GeocodedLocation

@@ -174,6 +174,7 @@ def build_calculations(
     )
 
     fixed_cost = max(settings.fixed_cost_per_mile, 0.0)
+    weight = weight_class(load.weight_lbs)
 
     deadhead_miles = routes.deadhead.distance_miles
     loaded_miles = routes.loaded.distance_miles
@@ -241,6 +242,21 @@ def build_calculations(
             f"Se suma el cargo de liftgate de {settings.liftgate_fee:g} USD a cada nivel de precio."
         )
 
+    heavy_surcharge = 0.0
+    if weight == "heavy" and total_miles:
+        heavy_surcharge = round(settings.heavy_surcharge_per_mile * total_miles, 2)
+        assumptions.append(
+            f"Se suma un recargo de carga pesada de {settings.heavy_surcharge_per_mile:g} USD/mi."
+        )
+    direct_surcharge = round(settings.direct_fee, 2) if load.direct else 0.0
+    if direct_surcharge:
+        assumptions.append(
+            f"Se suma un recargo DIRECT de {settings.direct_fee:g} USD a cada nivel de precio."
+        )
+    surcharge_total = round(heavy_surcharge + direct_surcharge, 2)
+    if surcharge_total:
+        accessorial_total = round(accessorial_total + surcharge_total, 2)
+
     posted_rate = load.posted_rate
     posted_rpm_total = None
     posted_rpm_loaded = None
@@ -272,6 +288,10 @@ def build_calculations(
                 posted_level = "yellow"
             else:
                 posted_level = "red"
+
+    below_minimum = None
+    if posted_rate is not None and len(levels) == 3 and levels[2].total_price is not None:
+        below_minimum = posted_rate < levels[2].total_price
 
     appointment_status = "unknown"
     appointment_notes: list[str] = []
@@ -311,21 +331,55 @@ def build_calculations(
         unavailable.append("No se encontró la tarifa ofrecida en la captura.")
 
     transit_hours = round(loaded_hours, 2) if loaded_hours is not None else None
+    deadhead_hours_value = (
+        round(deadhead_hours, 2) if deadhead_hours is not None else None
+    )
+    computed_at = now.isoformat()
+    arrival_at = (
+        (now + timedelta(hours=deadhead_hours)).isoformat()
+        if deadhead_hours is not None
+        else None
+    )
+    loaded_share = (
+        round(loaded_miles / total_miles, 3)
+        if loaded_miles is not None and total_miles
+        else None
+    )
+    fuel_cost_per_mile = (
+        round(fuel_cost / total_miles, 3)
+        if fuel_cost is not None and total_miles
+        else None
+    )
+    if toll_present is True:
+        toll_cost_note = "Revisar costo de peajes (no disponible)"
+    elif toll_present is False:
+        toll_cost_note = "$0"
+    else:
+        toll_cost_note = None
 
     return Calculations(
         mpg=mpg,
+        computed_at=computed_at,
         deadhead_miles=deadhead_miles,
         loaded_miles=loaded_miles,
         total_miles=total_miles,
+        loaded_share=loaded_share,
+        deadhead_hours=deadhead_hours_value,
+        arrival_at=arrival_at,
         transit_hours=transit_hours,
         transit_hours_basis=loaded_basis,  # type: ignore[arg-type]
         fuel_gallons=fuel_gallons,
         fuel_cost=fuel_cost,
+        fuel_cost_per_mile=fuel_cost_per_mile,
         toll_cost=None,
         toll_present=toll_present,
+        toll_cost_note=toll_cost_note,
         extra_stops=extra_stops,
         extra_stops_cost=extra_stops_cost,
         liftgate_cost=liftgate_cost,
+        heavy_surcharge=heavy_surcharge,
+        direct_surcharge=direct_surcharge,
+        surcharge_total=surcharge_total,
         accessorial_total=accessorial_total,
         cost_floor=cost_floor,
         break_even_rpm_total=break_even_rpm,
@@ -333,8 +387,9 @@ def build_calculations(
         posted_rpm_total=posted_rpm_total,
         posted_rpm_loaded=posted_rpm_loaded,
         posted_level=posted_level,  # type: ignore[arg-type]
+        below_minimum=below_minimum,
         margin_vs_cost=margin,
-        weight_class=weight_class(load.weight_lbs),  # type: ignore[arg-type]
+        weight_class=weight,  # type: ignore[arg-type]
         price_levels=levels,
         recommended_ask=recommended_ask,
         appointment_status=appointment_status,  # type: ignore[arg-type]

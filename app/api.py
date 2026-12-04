@@ -70,6 +70,7 @@ class AnalyzeRequest(BaseModel):
     images_base64: list[str] = Field(default_factory=list)
     image_base64: str | None = None
     location: LocationInput | str
+    offered_price: float | None = Field(default=None, ge=0)
 
 
 def _cookie_secure(request: Request) -> bool:
@@ -194,8 +195,8 @@ async def info() -> dict:
         "ui": "/",
         "login": "/login",
         "endpoints": {
-            "POST /analyze": "JSON body with images_base64 and location",
-            "POST /analyze (image/*)": "Raw image body with ?location= query param",
+            "POST /analyze": "JSON body with images_base64, location and optional offered_price",
+            "POST /analyze (image/*)": "Raw image body with ?location= and optional ?offered_price=",
             "GET /history": "Recent stored analyses (limit query param)",
             "GET /analyses/{id}": "Full stored analysis by id",
             "GET /health": "Provider configuration status",
@@ -244,6 +245,7 @@ async def analysis_detail(request: Request, analysis_id: str) -> dict:
 async def analyze(
     request: Request,
     location: str | None = Query(default=None),
+    offered_price: float | None = Query(default=None, ge=0),
 ):
     _authorize(request)
     settings = get_settings()
@@ -265,6 +267,8 @@ async def analyze(
         images = [_decode_base64(value) for value in encoded]
         mime_types = [_detect_mime(data) for data in images]
         parsed_location = payload.location
+        if payload.offered_price is not None:
+            offered_price = payload.offered_price
     elif content_type.startswith("image/"):
         raw = await request.body()
         if not raw:
@@ -292,6 +296,7 @@ async def analyze(
             images=images,
             image_mime_types=mime_types,
             current_location=_as_location(parsed_location),
+            offered_price=offered_price,
         )
     except Exception as exc:  # unexpected provider or graph failure
         logger.exception("analyze: graph failed")
